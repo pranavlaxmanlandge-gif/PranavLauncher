@@ -1,0 +1,205 @@
+package com.pranav.launcher.ui.components
+
+import android.view.HapticFeedbackConstants
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.pranav.launcher.ui.theme.LocalLauncherPalette
+import kotlin.math.exp
+import kotlin.math.roundToInt
+
+/**
+ * Iconic Niagara-style A–Z Alphabet Wave Scroller.
+ * Driven purely via graphicsLayer translations/scaling so dragging runs silky-smooth at 60–120fps.
+ */
+@Composable
+fun AlphabetWaveScroller(
+    letters: List<Char>,
+    activeLetter: Char?,
+    isLeftHanded: Boolean,
+    hapticsEnabled: Boolean,
+    onLetterSelected: (Char) -> Unit,
+    onDragStateChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (letters.isEmpty()) return
+
+    val palette = LocalLauncherPalette.current
+    val view = LocalView.current
+    val density = LocalDensity.current
+
+    var heightPx by remember { mutableIntStateOf(1) }
+    var isDragging by remember { mutableStateOf(false) }
+    var touchY by remember { mutableFloatStateOf(Float.NaN) }
+    var lastIndex by remember { mutableIntStateOf(-1) }
+
+    val waveStrength by animateFloatAsState(
+        targetValue = if (isDragging) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = 0.72f,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "waveStrength"
+    )
+
+    val maxShiftPx = with(density) { 46.dp.toPx() }
+    val sigmaPx = with(density) { 54.dp.toPx() }
+    val bubbleSizePx = with(density) { 64.dp.toPx() }
+    val bubbleOffsetX = with(density) { (if (isLeftHanded) 86.dp else (-86).dp).toPx().roundToInt() }
+
+    val direction = if (isLeftHanded) 1f else -1f
+
+    Box(
+        modifier = modifier
+            .width(38.dp)
+            .fillMaxHeight()
+            .onSizeChanged { heightPx = it.height.coerceAtLeast(1) }
+            .pointerInput(letters, hapticsEnabled) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    isDragging = true
+                    onDragStateChanged(true)
+                    touchY = down.position.y.coerceIn(0f, heightPx.toFloat())
+
+                    fun notifyAt(y: Float) {
+                        val step = heightPx.toFloat() / letters.size.coerceAtLeast(1)
+                        val idx = (y / step).toInt().coerceIn(0, letters.lastIndex)
+                        if (idx != lastIndex) {
+                            lastIndex = idx
+                            if (hapticsEnabled) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            }
+                            onLetterSelected(letters[idx])
+                        }
+                    }
+
+                    notifyAt(touchY)
+                    down.consume()
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                        if (change == null || !change.pressed) {
+                            break
+                        }
+                        touchY = change.position.y.coerceIn(0f, heightPx.toFloat())
+                        notifyAt(touchY)
+                        change.consume()
+                    }
+
+                    isDragging = false
+                    lastIndex = -1
+                    onDragStateChanged(false)
+                }
+            },
+        contentAlignment = if (isLeftHanded) Alignment.CenterStart else Alignment.CenterEnd
+    ) {
+        Column(
+            modifier = Modifier.fillMaxHeight(),
+            verticalArrangement = Arrangement.SpaceEvenly,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            letters.forEachIndexed { index, letter ->
+                val isSelected = activeLetter == letter && isDragging
+                Text(
+                    text = letter.toString(),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                    ),
+                    color = if (isSelected) palette.accent else palette.textMuted,
+                    modifier = Modifier
+                        .width(24.dp)
+                        .graphicsLayer {
+                            val tY = touchY
+                            val itemCenterY = (index + 0.5f) * (heightPx.toFloat() / letters.size)
+                            val wave = if (!tY.isNaN() && waveStrength > 0.001f) {
+                                val dist = itemCenterY - tY
+                                exp(-(dist * dist) / (2f * sigmaPx * sigmaPx)) * waveStrength
+                            } else {
+                                0f
+                            }
+                            translationX = direction * wave * maxShiftPx
+                            val scale = 1f + wave * 0.65f
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = (0.68f + wave * 0.32f).coerceIn(0f, 1f)
+                        },
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+            }
+        }
+
+        // Floating large letter bubble beside user's thumb while dragging
+        val bubbleY = if (!touchY.isNaN()) {
+            (touchY - bubbleSizePx / 2f).roundToInt().coerceIn(0, (heightPx - bubbleSizePx).roundToInt().coerceAtLeast(0))
+        } else {
+            0
+        }
+
+        AnimatedVisibility(
+            visible = isDragging && activeLetter != null,
+            enter = fadeIn() + scaleIn(initialScale = 0.7f),
+            exit = fadeOut() + scaleOut(targetScale = 0.7f),
+            modifier = Modifier
+                .align(if (isLeftHanded) Alignment.TopStart else Alignment.TopEnd)
+                .offset { IntOffset(x = bubbleOffsetX, y = bubbleY) }
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(palette.surfaceElevated)
+                    .border(1.dp, palette.hairline, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = activeLetter?.toString().orEmpty(),
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 28.sp
+                    ),
+                    color = palette.accent
+                )
+            }
+        }
+    }
+}
