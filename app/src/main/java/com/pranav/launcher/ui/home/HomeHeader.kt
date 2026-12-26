@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
+import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
@@ -25,9 +27,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pranav.launcher.data.BatteryState
+import com.pranav.launcher.data.HeaderEventInfo
 import com.pranav.launcher.service.DeviceSystemHelper
 import com.pranav.launcher.ui.theme.LocalLauncherPalette
 import java.time.LocalDateTime
@@ -40,6 +44,7 @@ fun HomeHeader(
     use24HourClock: Boolean,
     showBattery: Boolean,
     batteryState: BatteryState,
+    headerEvent: HeaderEventInfo?,
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
@@ -63,9 +68,7 @@ fun HomeHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.Top
     ) {
-        Column(
-            modifier = Modifier.weight(1f)
-        ) {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = timeText,
                 style = MaterialTheme.typography.displayLarge.copy(
@@ -107,6 +110,38 @@ fun HomeHeader(
                             color = palette.textMuted
                         )
                     }
+                }
+            }
+
+            if (headerEvent != null) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable {
+                            if (headerEvent.isCalendarEvent) {
+                                DeviceSystemHelper.openCalendarApp(context)
+                            } else {
+                                DeviceSystemHelper.openClockApp(context)
+                            }
+                        }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = if (headerEvent.isCalendarEvent) Icons.Rounded.Event else Icons.Rounded.Alarm,
+                        contentDescription = null,
+                        tint = palette.accent,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = "${headerEvent.label} · ${headerEvent.subtitle}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

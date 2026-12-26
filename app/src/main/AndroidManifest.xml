@@ -7,7 +7,7 @@
         android:name="android.permission.INTERNET"
         tools:node="remove" />
 
-    <!-- Needed to list installed apps and keep the launcher list fresh -->
+    <!-- Needed to list installed apps, icon packs, and keep the launcher list fresh -->
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
@@ -18,8 +18,11 @@
     <!-- Needed to invoke system uninstall dialog from app shortcuts -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
 
-    <!-- Subtle haptic ticks while dragging the A-Z wave scroller -->
+    <!-- Crisp subtle haptic ticks while dragging the A-Z wave scroller and snapping items -->
     <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- Optional: read next upcoming calendar event locally for the top header (never forced) -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
 
     <queries>
         <intent>
@@ -28,6 +31,25 @@
         </intent>
         <intent>
             <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+        </intent>
+        <!-- Icon pack discovery intents -->
+        <intent>
+            <action android:name="org.adw.launcher.THEMES" />
+        </intent>
+        <intent>
+            <action android:name="com.novalauncher.THEME" />
+        </intent>
+        <intent>
+            <action android:name="com.anddoes.launcher.THEME" />
+        </intent>
+        <intent>
+            <action android:name="com.teslacoilsw.launcher.THEME" />
+        </intent>
+        <intent>
+            <action android:name="com.gau.go.launcherex.theme" />
+        </intent>
+        <intent>
+            <action android:name="com.fede.launcher.THEME_ICONPACK" />
         </intent>
     </queries>
 
@@ -65,7 +87,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Optional on-device Notification Listener for inline 1-line previews -->
+        <!-- Optional on-device Notification Listener for inline 1-line previews & media controls -->
         <service
             android:name=".service.PranavNotificationListenerService"
             android:exported="true"
@@ -89,6 +111,21 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config" />
         </service>
+
+        <!-- Optional Device Admin fallback strictly for double-tap force-lock -->
+        <receiver
+            android:name=".service.PranavDeviceAdminReceiver"
+            android:description="@string/device_admin_description"
+            android:exported="true"
+            android:label="@string/device_admin_label"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin_policies" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
 
     </application>
 

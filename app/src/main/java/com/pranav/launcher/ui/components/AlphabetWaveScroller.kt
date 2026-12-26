@@ -1,6 +1,5 @@
 package com.pranav.launcher.ui.components
 
-import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -39,21 +38,26 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pranav.launcher.service.DeviceSystemHelper
 import com.pranav.launcher.ui.theme.LocalLauncherPalette
 import kotlin.math.exp
 import kotlin.math.roundToInt
 
 /**
- * Iconic Niagara-style A–Z Alphabet Wave Scroller.
- * Driven purely via graphicsLayer translations/scaling so dragging runs silky-smooth at 60–120fps.
+ * 120Hz-optimized Niagara-style A–Z Alphabet Wave Scroller.
+ * - Uses Spring.DampingRatioNoBouncy / StiffnessMediumLow physics
+ * - Pure graphicsLayer GPU transforms (translationX, scaleX, scaleY, alpha) — zero relayouts while scrubbing
+ * - Crisp TEXT_HANDLE_MOVE / CLOCK_TICK haptic feedback on every letter tick
  */
 @Composable
 fun AlphabetWaveScroller(
     letters: List<Char>,
     activeLetter: Char?,
+    currentVisibleLetter: Char?,
     isLeftHanded: Boolean,
     hapticsEnabled: Boolean,
     onLetterSelected: (Char) -> Unit,
@@ -74,22 +78,21 @@ fun AlphabetWaveScroller(
     val waveStrength by animateFloatAsState(
         targetValue = if (isDragging) 1f else 0f,
         animationSpec = spring(
-            dampingRatio = 0.72f,
-            stiffness = Spring.StiffnessMedium
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
         ),
         label = "waveStrength"
     )
 
-    val maxShiftPx = with(density) { 46.dp.toPx() }
-    val sigmaPx = with(density) { 54.dp.toPx() }
+    val maxShiftPx = with(density) { 48.dp.toPx() }
+    val sigmaPx = with(density) { 52.dp.toPx() }
     val bubbleSizePx = with(density) { 64.dp.toPx() }
-    val bubbleOffsetX = with(density) { (if (isLeftHanded) 86.dp else (-86).dp).toPx().roundToInt() }
-
+    val bubbleOffsetX = with(density) { (if (isLeftHanded) 88.dp else (-88).dp).toPx().roundToInt() }
     val direction = if (isLeftHanded) 1f else -1f
 
     Box(
         modifier = modifier
-            .width(38.dp)
+            .width(40.dp)
             .fillMaxHeight()
             .onSizeChanged { heightPx = it.height.coerceAtLeast(1) }
             .pointerInput(letters, hapticsEnabled) {
@@ -105,7 +108,7 @@ fun AlphabetWaveScroller(
                         if (idx != lastIndex) {
                             lastIndex = idx
                             if (hapticsEnabled) {
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                DeviceSystemHelper.tickScrubber(view)
                             }
                             onLetterSelected(letters[idx])
                         }
@@ -117,9 +120,7 @@ fun AlphabetWaveScroller(
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
-                        if (change == null || !change.pressed) {
-                            break
-                        }
+                        if (change == null || !change.pressed) break
                         touchY = change.position.y.coerceIn(0f, heightPx.toFloat())
                         notifyAt(touchY)
                         change.consume()
@@ -138,7 +139,7 @@ fun AlphabetWaveScroller(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             letters.forEachIndexed { index, letter ->
-                val isSelected = activeLetter == letter && isDragging
+                val isSelected = if (isDragging) activeLetter == letter else currentVisibleLetter == letter
                 Text(
                     text = letter.toString(),
                     style = MaterialTheme.typography.labelSmall.copy(
@@ -146,6 +147,7 @@ fun AlphabetWaveScroller(
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                     ),
                     color = if (isSelected) palette.accent else palette.textMuted,
+                    textAlign = TextAlign.Center,
                     modifier = Modifier
                         .width(24.dp)
                         .graphicsLayer {
@@ -158,27 +160,28 @@ fun AlphabetWaveScroller(
                                 0f
                             }
                             translationX = direction * wave * maxShiftPx
-                            val scale = 1f + wave * 0.65f
+                            val scale = 1f + wave * 0.7f
                             scaleX = scale
                             scaleY = scale
-                            alpha = (0.68f + wave * 0.32f).coerceIn(0f, 1f)
-                        },
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            alpha = (if (isSelected) 1f else 0.65f + wave * 0.35f).coerceIn(0f, 1f)
+                        }
                 )
             }
         }
 
-        // Floating large letter bubble beside user's thumb while dragging
         val bubbleY = if (!touchY.isNaN()) {
-            (touchY - bubbleSizePx / 2f).roundToInt().coerceIn(0, (heightPx - bubbleSizePx).roundToInt().coerceAtLeast(0))
+            (touchY - bubbleSizePx / 2f).roundToInt()
+                .coerceIn(0, (heightPx - bubbleSizePx).roundToInt().coerceAtLeast(0))
         } else {
             0
         }
 
         AnimatedVisibility(
             visible = isDragging && activeLetter != null,
-            enter = fadeIn() + scaleIn(initialScale = 0.7f),
-            exit = fadeOut() + scaleOut(targetScale = 0.7f),
+            enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
+                scaleIn(initialScale = 0.72f, animationSpec = spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)),
+            exit = fadeOut(spring(stiffness = Spring.StiffnessMediumLow)) +
+                scaleOut(targetScale = 0.72f, animationSpec = spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)),
             modifier = Modifier
                 .align(if (isLeftHanded) Alignment.TopStart else Alignment.TopEnd)
                 .offset { IntOffset(x = bubbleOffsetX, y = bubbleY) }
@@ -188,7 +191,7 @@ fun AlphabetWaveScroller(
                     .size(64.dp)
                     .clip(CircleShape)
                     .background(palette.surfaceElevated)
-                    .border(1.dp, palette.hairline, CircleShape),
+                    .border(1.dp, palette.accent.copy(alpha = 0.45f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Text(

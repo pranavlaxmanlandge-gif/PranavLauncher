@@ -1,6 +1,5 @@
 package com.pranav.launcher.ui.components
 
-import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -16,8 +15,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.pranav.launcher.data.AppEntry
@@ -30,6 +30,7 @@ fun AppIconView(
     entry: AppEntry,
     appRepository: AppRepository,
     iconStyle: IconStyle,
+    iconPackPackage: String? = null,
     size: Dp = 38.dp,
     hasNotification: Boolean = false,
     forceShowIcon: Boolean = false,
@@ -72,10 +73,18 @@ fun AppIconView(
         }
 
         IconStyle.ROUNDED_ICON, IconStyle.GRAYSCALE_ICON -> {
-            val initialBitmap = remember(entry.key) { appRepository.getCachedIcon(entry.key) }
-            val bitmap by produceState<Bitmap?>(initialValue = initialBitmap, key1 = entry.key) {
+            val targetPx = with(LocalDensity.current) { size.roundToPx().coerceIn(48, 192) }
+            val cached = remember(entry.key, iconPackPackage, targetPx) {
+                appRepository.getCachedIcon(entry.key, iconPackPackage, targetPx)
+            }
+            val imageBitmap by produceState<ImageBitmap?>(
+                initialValue = cached,
+                key1 = entry.key,
+                key2 = iconPackPackage,
+                key3 = targetPx
+            ) {
                 if (value == null) {
-                    value = appRepository.loadIconBitmap(entry, targetSizePx = 112)
+                    value = appRepository.loadIconBitmap(entry, iconPackPackage, targetPx)
                 }
             }
 
@@ -95,10 +104,10 @@ fun AppIconView(
                     .background(palette.surfaceElevated),
                 contentAlignment = Alignment.Center
             ) {
-                val bmp = bitmap
+                val bmp = imageBitmap
                 if (bmp != null) {
                     Image(
-                        bitmap = bmp.asImageBitmap(),
+                        bitmap = bmp,
                         contentDescription = entry.displayName,
                         contentScale = ContentScale.Crop,
                         colorFilter = grayscaleFilter,

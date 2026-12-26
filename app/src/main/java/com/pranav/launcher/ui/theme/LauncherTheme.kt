@@ -10,16 +10,19 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.pranav.launcher.data.LauncherThemeMode
+import com.pranav.launcher.data.WallpaperContrastState
 
 @Immutable
 data class LauncherPalette(
     val isDark: Boolean,
     val background: Color,
+    val scrimBackground: Color,
     val surface: Color,
     val surfaceElevated: Color,
     val hairline: Color,
@@ -35,6 +38,7 @@ val LocalLauncherPalette = staticCompositionLocalOf {
     LauncherPalette(
         isDark = true,
         background = Color(0xFF000000),
+        scrimBackground = Color(0xAA000000),
         surface = Color(0xFF101318),
         surfaceElevated = Color(0xFF181D24),
         hairline = Color(0xFF232933),
@@ -47,10 +51,51 @@ val LocalLauncherPalette = staticCompositionLocalOf {
     )
 }
 
-fun paletteFor(mode: LauncherThemeMode): LauncherPalette = when (mode) {
+fun paletteFor(
+    mode: LauncherThemeMode,
+    wallpaperContrast: WallpaperContrastState = WallpaperContrastState()
+): LauncherPalette = when (mode) {
+    LauncherThemeMode.WALLPAPER_ADAPTIVE -> {
+        val rawAccent = wallpaperContrast.accentArgb?.let { Color(it) }
+        if (wallpaperContrast.isDarkTextPreferred) {
+            val accent = if (rawAccent != null) lerp(rawAccent, Color(0xFF0F172A), 0.3f) else Color(0xFF0284C7)
+            LauncherPalette(
+                isDark = false,
+                background = Color(0xFFF6F7F9),
+                scrimBackground = Color(0xB8F8FAFC),
+                surface = Color(0xE6FFFFFF),
+                surfaceElevated = Color(0xF0EDF1F6),
+                hairline = Color(0xFFCBD5E1).copy(alpha = 0.7f),
+                textPrimary = Color(0xFF0F172A),
+                textSecondary = Color(0xFF334155),
+                textMuted = Color(0xFF64748B),
+                accent = accent,
+                notificationDot = accent,
+                danger = Color(0xFFDC2626)
+            )
+        } else {
+            val accent = if (rawAccent != null) lerp(rawAccent, Color.White, 0.25f) else Color(0xFF38BDF8)
+            LauncherPalette(
+                isDark = true,
+                background = Color(0xFF0B0F14),
+                scrimBackground = Color(0xA6080B10),
+                surface = Color(0xCC121720),
+                surfaceElevated = Color(0xE01C2432),
+                hairline = Color(0xFFFFFFFF).copy(alpha = 0.14f),
+                textPrimary = Color(0xFFF8FAFC),
+                textSecondary = Color(0xFFC7D2E0),
+                textMuted = Color(0xFF8A9AB0),
+                accent = accent,
+                notificationDot = accent,
+                danger = Color(0xFFF87171)
+            )
+        }
+    }
+
     LauncherThemeMode.PURE_BLACK -> LauncherPalette(
         isDark = true,
         background = Color(0xFF000000),
+        scrimBackground = Color(0xBA000000),
         surface = Color(0xFF0E1116),
         surfaceElevated = Color(0xFF161B22),
         hairline = Color(0xFF242B35),
@@ -65,6 +110,7 @@ fun paletteFor(mode: LauncherThemeMode): LauncherPalette = when (mode) {
     LauncherThemeMode.DARK_SLATE -> LauncherPalette(
         isDark = true,
         background = Color(0xFF0F172A),
+        scrimBackground = Color(0xB80F172A),
         surface = Color(0xFF172136),
         surfaceElevated = Color(0xFF1E2B45),
         hairline = Color(0xFF2E3D5C),
@@ -79,6 +125,7 @@ fun paletteFor(mode: LauncherThemeMode): LauncherPalette = when (mode) {
     LauncherThemeMode.CRISP_LIGHT -> LauncherPalette(
         isDark = false,
         background = Color(0xFFF8FAFC),
+        scrimBackground = Color(0xCCF8FAFC),
         surface = Color(0xFFFFFFFF),
         surfaceElevated = Color(0xFFF1F5F9),
         hairline = Color(0xFFE2E8F0),
@@ -93,6 +140,7 @@ fun paletteFor(mode: LauncherThemeMode): LauncherPalette = when (mode) {
     LauncherThemeMode.HIGH_CONTRAST -> LauncherPalette(
         isDark = true,
         background = Color(0xFF000000),
+        scrimBackground = Color(0xD9000000),
         surface = Color(0xFF141414),
         surfaceElevated = Color(0xFF222222),
         hairline = Color(0xFFFFFFFF).copy(alpha = 0.45f),
@@ -185,9 +233,10 @@ private val LauncherTypography = Typography(
 @Composable
 fun PranavLauncherTheme(
     themeMode: LauncherThemeMode,
+    wallpaperContrast: WallpaperContrastState = WallpaperContrastState(),
     content: @Composable () -> Unit
 ) {
-    val palette = paletteFor(themeMode)
+    val palette = paletteFor(themeMode, wallpaperContrast)
     CompositionLocalProvider(LocalLauncherPalette provides palette) {
         MaterialTheme(
             colorScheme = colorSchemeFor(palette),

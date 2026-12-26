@@ -9,25 +9,34 @@ import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.util.LruCache
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-class AppRepository(private val context: Context) {
+class AppRepository(
+    private val context: Context,
+    private val iconPackManager: IconPackManager
+) {
 
     private val packageManager: PackageManager = context.packageManager
     private val ownPackage: String = context.packageName
 
-    // In-memory LRU icon cache avoids repeated Binder/Drawable decoding during 120Hz scrolling.
-    private val iconCache = LruCache<String, Bitmap>(280)
+    // In-memory LRU cache of exact-size ImageBitmaps so 120Hz scrolling NEVER decodes or allocates on the UI thread.
+    private val iconCache = LruCache<String, ImageBitmap>(320)
+
+    private fun cacheKey(iconPackPkg: String?, appKey: String, sizePx: Int): String =
+        "${iconPackPkg.orEmpty()}|$appKey|$sizePx"
 
     suspend fun loadInstalledApps(customNames: Map<String, String>): List<AppEntry> =
         withContext(Dispatchers.IO) {
             val intent = Intent(Intent.ACTION_MAIN).apply {
                 addCategory(Intent.CATEGORY_LAUNCHER)
             }
-            val resolved = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 packageManager.queryIntentActivities(
                     intent,
                     PackageManager.ResolveInfoFlags.of(0)
@@ -58,23 +67,55 @@ class AppRepository(private val context: Context) {
                 .toList()
         }
 
-    fun getCachedIcon(appKey: String): Bitmap? = iconCache.get(appKey)
+    fun getCachedIcon(appKey: String, iconPackPackage: String?, targetSizePx: Int): ImageBitmap? =
+        iconCache.get(cacheKey(iconPackPackage, appKey, targetSizePx))
 
-    suspend fun loadIconBitmap(entry: AppEntry, targetSizePx: Int = 112): Bitmap? =
-        withContext(Dispatchers.IO) {
-            iconCache.get(entry.key)?.let { return@withContext it }
-            runCatching {
-                val component = ComponentName(entry.packageName, entry.activityName)
-                val drawable = packageManager.getActivityIcon(component)
-                val bitmap = drawableToBitmap(drawable, targetSizePx)
-                iconCache.put(entry.key, bitmap)
-                bitmap
-            }.getOrNull()
+    suspend fun loadIconBitmap(
+        entry: AppEntry,
+        iconPackPackage: String?,
+        targetSizePx: Int
+    ): ImageBitmap? = withContext(Dispatchers.IO) {
+        val safeSize = targetSizePx.coerceIn(40, 224)
+        val key = cacheKey(iconPackPackage, entry.key, safeSize)
+        iconCache.get(key)?.let { return@withContext it }
+
+        runCatching {
+            val component = ComponentName(entry.packageName, entry.activityName)
+            // 1. Try active third-party Icon Pack first
+            val packDrawable = if (!iconPackPackage.isNullOrBlank()) {
+                iconPackManager.ensureLoaded(iconPackPackage)
+                iconPackManager.loadIconDrawable(component, iconPackPackage)
+            } else {
+                null
+            }
+            // 2. Fallback cleanly to system adaptive / launcher icon
+            val drawable = packDrawable ?: packageManager.getActivityIcon(component)
+            val bitmap = drawableToExactBitmap(drawable, safeSize)
+            val imageBitmap = bitmap.asImageBitmap()
+            iconCache.put(key, imageBitmap)
+            imageBitmap
+        }.getOrNull()
+    }
+
+    /** Pre-warms icons for the visible favorites/first screen items on Dispatchers.IO. */
+    suspend fun prewarmIcons(
+        apps: List<AppEntry>,
+        iconPackPackage: String?,
+        targetSizePx: Int
+    ) = withContext(Dispatchers.IO) {
+        if (!iconPackPackage.isNullOrBlank()) {
+            iconPackManager.ensureLoaded(iconPackPackage)
         }
+        apps.forEach { loadIconBitmap(it, iconPackPackage, targetSizePx) }
+    }
 
     fun clearIconCacheForPackage(packageName: String) {
-        val keys = iconCache.snapshot().keys.filter { it.startsWith("$packageName/") }
+        val keys = iconCache.snapshot().keys.filter { it.contains("|$packageName/") }
         keys.forEach { iconCache.remove(it) }
+    }
+
+    fun clearAllIcons() {
+        iconCache.evictAll()
     }
 
     fun launchApp(entry: AppEntry): Boolean = runCatching {
@@ -87,7 +128,6 @@ class AppRepository(private val context: Context) {
         context.startActivity(launchIntent)
         true
     }.getOrElse {
-        // Fallback to default launch intent for the package
         runCatching {
             val fallback = packageManager.getLaunchIntentForPackage(entry.packageName) ?: return false
             fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -116,10 +156,13 @@ class AppRepository(private val context: Context) {
         }
     }
 
-    private fun drawableToBitmap(drawable: Drawable, sizePx: Int): Bitmap {
+    private fun drawableToExactBitmap(drawable: Drawable, sizePx: Int): Bitmap {
         if (drawable is BitmapDrawable && drawable.bitmap != null) {
             val bmp = drawable.bitmap
-            if (bmp.width <= sizePx * 2 && bmp.height <= sizePx * 2) {
+            if (bmp.width == sizePx && bmp.height == sizePx) {
+                return bmp
+            }
+            if (bmp.width <= sizePx * 3 && bmp.height <= sizePx * 3) {
                 return Bitmap.createScaledBitmap(bmp, sizePx, sizePx, true)
             }
         }

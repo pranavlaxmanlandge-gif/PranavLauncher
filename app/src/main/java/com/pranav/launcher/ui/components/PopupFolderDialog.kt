@@ -1,5 +1,6 @@
 package com.pranav.launcher.ui.components
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,12 +21,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
@@ -44,19 +47,23 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pranav.launcher.data.AppEntry
 import com.pranav.launcher.data.AppRepository
+import com.pranav.launcher.data.AppShortcutItem
 import com.pranav.launcher.data.IconStyle
 import com.pranav.launcher.data.NotificationPreview
+import com.pranav.launcher.data.ShortcutRepository
 import com.pranav.launcher.ui.theme.LocalLauncherPalette
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -69,9 +76,14 @@ fun PopupFolderSheet(
     notification: NotificationPreview?,
     notificationsByPkg: Map<String, NotificationPreview>,
     iconStyle: IconStyle,
+    iconPackPackage: String?,
     appRepository: AppRepository,
+    shortcutRepository: ShortcutRepository,
     onDismiss: () -> Unit,
     onLaunchApp: (AppEntry) -> Unit,
+    onLaunchShortcut: (AppShortcutItem) -> Unit,
+    onOpenNotification: (NotificationPreview, AppEntry) -> Unit,
+    onDismissNotification: (String) -> Unit,
     onToggleFavorite: () -> Unit,
     onRenameApp: (String) -> Unit,
     onHideApp: () -> Unit,
@@ -86,6 +98,13 @@ fun PopupFolderSheet(
     var showFolderPicker by remember { mutableStateOf(false) }
     var editingFolderMembers by remember { mutableStateOf(false) }
 
+    val shortcuts by produceState<List<AppShortcutItem>>(
+        initialValue = emptyList(),
+        key1 = anchorApp.packageName
+    ) {
+        value = shortcutRepository.getShortcutsForPackage(anchorApp.packageName, anchorApp.displayName, limit = 5)
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -98,7 +117,7 @@ fun PopupFolderSheet(
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp)
         ) {
-            // Header row with anchor app
+            // Anchor app header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -114,6 +133,7 @@ fun PopupFolderSheet(
                     entry = anchorApp,
                     appRepository = appRepository,
                     iconStyle = iconStyle,
+                    iconPackPackage = iconPackPackage,
                     size = 46.dp,
                     hasNotification = notification != null,
                     forceShowIcon = true
@@ -127,15 +147,7 @@ fun PopupFolderSheet(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (notification != null) {
-                        Text(
-                            text = notification.singleLine,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = palette.accent,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    } else if (anchorApp.customLabel != null) {
+                    if (anchorApp.customLabel != null) {
                         Text(
                             text = anchorApp.rawLabel,
                             style = MaterialTheme.typography.labelMedium,
@@ -156,9 +168,124 @@ fun PopupFolderSheet(
                 )
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-            HorizontalDivider(color = palette.hairline)
+            // Inline notification with tap-to-open & dismiss
+            if (notification != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.surfaceElevated)
+                        .border(1.dp, palette.accent.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                        .clickable {
+                            onDismiss()
+                            onOpenNotification(notification, anchorApp)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Notifications,
+                        contentDescription = null,
+                        tint = palette.accent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = notification.singleLine,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (notification.isClearable) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { onDismissNotification(notification.notificationKey) }
+                                .padding(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Dismiss notification",
+                                tint = palette.textMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // App Shortcuts from LauncherApps.getShortcuts()
+            if (shortcuts.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = "APP SHORTCUTS",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textMuted
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.surfaceElevated)
+                        .border(1.dp, palette.hairline, RoundedCornerShape(14.dp))
+                ) {
+                    shortcuts.forEachIndexed { idx, shortcut ->
+                        val icon by produceState<ImageBitmap?>(initialValue = null, key1 = shortcut.key) {
+                            value = shortcutRepository.loadShortcutIcon(shortcut, 64)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onDismiss()
+                                    onLaunchShortcut(shortcut)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val img = icon
+                            if (img != null) {
+                                Image(
+                                    bitmap = img,
+                                    contentDescription = shortcut.displayLabel,
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Bolt,
+                                    contentDescription = null,
+                                    tint = palette.accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = shortcut.displayLabel,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (idx < shortcuts.lastIndex) {
+                            HorizontalDivider(
+                                color = palette.hairline,
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(color = palette.hairline)
+            Spacer(modifier = Modifier.height(12.dp))
 
             // Pop-up Folder grouped apps section
             Row(
@@ -219,7 +346,7 @@ fun PopupFolderSheet(
                         .padding(14.dp)
                 ) {
                     Text(
-                        text = "Group related apps here for quick one-swipe access",
+                        text = "Group related apps here for quick swipe-right access",
                         style = MaterialTheme.typography.bodyMedium,
                         color = palette.textMuted
                     )
@@ -252,6 +379,7 @@ fun PopupFolderSheet(
                                 entry = app,
                                 appRepository = appRepository,
                                 iconStyle = iconStyle,
+                                iconPackPackage = iconPackPackage,
                                 size = 34.dp,
                                 hasNotification = appNotif != null,
                                 forceShowIcon = true
@@ -294,15 +422,14 @@ fun PopupFolderSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(16.dp))
             Text(
-                text = "QUICK SHORTCUTS",
+                text = "QUICK ACTIONS",
                 style = MaterialTheme.typography.labelSmall,
                 color = palette.textMuted
             )
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            // Quick shortcuts in two balanced rows
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -425,8 +552,8 @@ fun PopupFolderSheet(
                 .filter { it.key != anchorApp.key }
                 .filter {
                     searchQuery.isBlank() ||
-                        it.displayName.contains(searchQuery, ignoreCase = true) ||
-                        it.rawLabel.contains(searchQuery, ignoreCase = true)
+                        it.normalizedDisplay.contains(searchQuery.lowercase()) ||
+                        it.normalizedRaw.contains(searchQuery.lowercase())
                 }
         }
 
@@ -467,6 +594,7 @@ fun PopupFolderSheet(
                                     entry = app,
                                     appRepository = appRepository,
                                     iconStyle = IconStyle.ROUNDED_ICON,
+                                    iconPackPackage = iconPackPackage,
                                     size = 30.dp
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
