@@ -85,4 +85,3 @@ jobs:
         with:
           name: app-release
           path: '**/outputs/apk/release/*.apk'
-          path: android/app/build/outputs/apk/release/app-release.apk
