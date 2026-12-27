@@ -27,7 +27,7 @@
         tools:ignore="ProtectedPermissions" />
 
     <!-- Signature-protected read-only access to Pocket Ledger's summary ContentProvider -->
-    <uses-permission android:name="com.pranav.pocketledger.permission.READ_LEDGER_SUMMARY" />
+    <uses-permission android:name="com.pocketledger.app.permission.READ_LEDGER_SUMMARY" />
 
     <queries>
         <intent>
@@ -38,8 +38,8 @@
             <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
         </intent>
         <!-- Pocket Ledger package visibility -->
-        <package android:name="com.pranav.pocketledger" />
         <package android:name="com.pocketledger.app" />
+        <package android:name="com.pranav.pocketledger" />
         <package android:name="com.pocketledger" />
         <package android:name="com.pranav.ledger" />
         <!-- Icon pack discovery intents -->

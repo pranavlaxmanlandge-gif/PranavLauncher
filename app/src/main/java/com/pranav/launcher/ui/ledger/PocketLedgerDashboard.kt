@@ -226,11 +226,18 @@ fun PocketLedgerDashboard(
                                     modifier = Modifier.size(26.dp)
                                 )
                             }
+                            val keysDiffer = ledgerState.launcherCertHex8 != null &&
+                                ledgerState.ledgerCertHex8 != null &&
+                                ledgerState.launcherCertHex8 != ledgerState.ledgerCertHex8
+                            val keysMatch = ledgerState.launcherCertHex8 != null &&
+                                ledgerState.ledgerCertHex8 != null &&
+                                ledgerState.launcherCertHex8 == ledgerState.ledgerCertHex8
                             Text(
                                 text = when (ledgerState.status) {
                                     PocketLedgerStatus.NOT_INSTALLED -> "Connect Pocket Ledger"
                                     PocketLedgerStatus.NO_SNAPSHOT -> "Open Pocket Ledger Once"
-                                    PocketLedgerStatus.PERMISSION_DENIED -> "Signature Key Mismatch"
+                                    PocketLedgerStatus.PERMISSION_DENIED ->
+                                        if (keysDiffer) "Signature Key Mismatch" else "Ledger Access Denied"
                                     else -> "Summary Unavailable"
                                 },
                                 style = MaterialTheme.typography.titleLarge,
@@ -242,13 +249,65 @@ fun PocketLedgerDashboard(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = palette.textSecondary
                             )
-                            Text(
-                                text = "Provider: content://${ledgerState.expectedAuthority}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = palette.textMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(palette.surfaceElevated.copy(alpha = 0.72f))
+                                    .border(1.dp, palette.hairline, RoundedCornerShape(14.dp))
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "Provider: content://${ledgerState.expectedAuthority}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                                    ),
+                                    color = palette.textMuted
+                                )
+                                if (ledgerState.status == PocketLedgerStatus.PERMISSION_DENIED) {
+                                    Text(
+                                        text = "Permission: ${ledgerState.expectedPermission}",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                                        ),
+                                        color = palette.textMuted
+                                    )
+                                }
+                                if (!ledgerState.exactError.isNullOrBlank()) {
+                                    Text(
+                                        text = "Error: ${ledgerState.exactError}",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                                        ),
+                                        color = debtColor
+                                    )
+                                }
+                                if (ledgerState.launcherCertHex8 != null || ledgerState.ledgerCertHex8 != null) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "Launcher SHA-256: ${ledgerState.launcherCertHex8 ?: "unavailable"}",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                                        ),
+                                        color = palette.textSecondary
+                                    )
+                                    Text(
+                                        text = "Pocket Ledger SHA-256: ${ledgerState.ledgerCertHex8 ?: "unavailable"}",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                                        ),
+                                        color = palette.textSecondary
+                                    )
+                                    if (keysMatch || keysDiffer) {
+                                        Text(
+                                            text = if (keysMatch) "Status: Certificates match" else "Status: Certificates differ",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = if (keysMatch) wealthColor else debtColor
+                                        )
+                                    }
+                                }
+                            }
                             Spacer(modifier = Modifier.height(4.dp))
                             Button(onClick = ::openLedgerApp) {
                                 Icon(

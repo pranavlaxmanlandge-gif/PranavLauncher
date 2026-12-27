@@ -18,6 +18,7 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import java.security.MessageDigest
 import java.text.NumberFormat
 import java.time.Instant
 import java.time.ZoneId
@@ -60,15 +61,20 @@ data class PocketLedgerUiState(
     val summary: PocketLedgerSummary? = null,
     val matchedPackageName: String? = null,
     val expectedAuthority: String = DEFAULT_AUTHORITY,
-    val message: String? = null
+    val expectedPermission: String = DEFAULT_PERMISSION,
+    val message: String? = null,
+    val exactError: String? = null,
+    val launcherCertHex8: String? = null,
+    val ledgerCertHex8: String? = null
 )
 
-private const val DEFAULT_PACKAGE_ID = "com.pranav.pocketledger"
+private const val DEFAULT_PACKAGE_ID = "com.pocketledger.app"
 private const val DEFAULT_AUTHORITY = "$DEFAULT_PACKAGE_ID.ledger_summary"
+private const val DEFAULT_PERMISSION = "$DEFAULT_PACKAGE_ID.permission.READ_LEDGER_SUMMARY"
 
 /**
  * Reads a live, read-only JSON summary from Pocket Ledger's signature-protected ContentProvider
- * (`content://<POCKET_LEDGER_PACKAGE_ID>.ledger_summary`).
+ * (`content://com.pocketledger.app.ledger_summary`).
  * Automatically discovers Pocket Ledger's exact installed package/authority if present.
  */
 object PocketLedgerRepository {
@@ -78,7 +84,7 @@ object PocketLedgerRepository {
 
     private val candidatePackages = listOf(
         DEFAULT_PACKAGE_ID,
-        "com.pocketledger.app",
+        "com.pranav.pocketledger",
         "com.pocketledger",
         "com.pranav.ledger"
     )
@@ -136,20 +142,43 @@ object PocketLedgerRepository {
         val rawJson = try {
             readJsonFromProvider(context, uri)
         } catch (se: SecurityException) {
-            Log.w(TAG, "Signature permission denied reading $uri", se)
+            val launcherHex8 = getSigningCertSha256Prefix8(pm, context.packageName)
+            val ledgerPkg = packageName ?: authority.removeSuffix(AUTHORITY_SUFFIX)
+            val ledgerHex8 = getSigningCertSha256Prefix8(pm, ledgerPkg)
+            val exactMsg = se.message?.takeIf { it.isNotBlank() } ?: se.toString()
+            Log.w(
+                TAG,
+                "SecurityException reading $uri: $exactMsg (launcher=$launcherHex8, ledger=$ledgerHex8)",
+                se
+            )
+            val summaryMsg = when {
+                launcherHex8 != null && ledgerHex8 != null && launcherHex8 != ledgerHex8 ->
+                    "Both apps are signed with different certificates. Sign both with the same release keystore and reinstall."
+                launcherHex8 != null && ledgerHex8 != null && launcherHex8 == ledgerHex8 ->
+                    "Signing certificates match! Check the declared permission string or provider configuration below."
+                else ->
+                    "Access denied when reading $authority. Inspect the diagnostic details below."
+            }
             return@withContext PocketLedgerUiState(
                 status = PocketLedgerStatus.PERMISSION_DENIED,
                 matchedPackageName = packageName,
                 expectedAuthority = authority,
-                message = "Signature permission denied for $authority. Ensure both apps are signed with the same release key."
+                expectedPermission = DEFAULT_PERMISSION,
+                message = summaryMsg,
+                exactError = exactMsg,
+                launcherCertHex8 = launcherHex8,
+                ledgerCertHex8 = ledgerHex8
             )
         } catch (t: Throwable) {
-            Log.w(TAG, "Error querying $uri", t)
+            val exactMsg = t.message?.takeIf { it.isNotBlank() } ?: t.toString()
+            Log.w(TAG, "Error querying $uri: $exactMsg", t)
             return@withContext PocketLedgerUiState(
                 status = PocketLedgerStatus.ERROR,
                 matchedPackageName = packageName,
                 expectedAuthority = authority,
-                message = "Could not read snapshot (${t.javaClass.simpleName}: ${t.message ?: "error"})."
+                expectedPermission = DEFAULT_PERMISSION,
+                message = "Could not read snapshot (${t.javaClass.simpleName}).",
+                exactError = exactMsg
             )
         }
 
@@ -165,12 +194,15 @@ object PocketLedgerRepository {
         val parsed = runCatching {
             parseSummaryJson(rawJson, authority, packageName ?: authority.removeSuffix(AUTHORITY_SUFFIX))
         }.getOrElse { err ->
-            Log.w(TAG, "Malformed ledger summary JSON from $uri", err)
+            val exactMsg = err.message?.takeIf { it.isNotBlank() } ?: err.toString()
+            Log.w(TAG, "Malformed ledger summary JSON from $uri: $exactMsg", err)
             return@withContext PocketLedgerUiState(
                 status = PocketLedgerStatus.ERROR,
                 matchedPackageName = packageName,
                 expectedAuthority = authority,
-                message = "Invalid summary data from Pocket Ledger."
+                expectedPermission = DEFAULT_PERMISSION,
+                message = "Invalid summary data from Pocket Ledger.",
+                exactError = exactMsg
             )
         }
 
@@ -181,6 +213,41 @@ object PocketLedgerRepository {
             expectedAuthority = authority
         )
     }
+
+    /**
+     * Returns the first 8 uppercase hex chars of the app's SHA-256 signing certificate fingerprint.
+     * Uses GET_SIGNING_CERTIFICATES on API 28+ (and GET_SIGNATURES fallback on API 26–27).
+     */
+    private fun getSigningCertSha256Prefix8(pm: PackageManager, packageName: String): String? = runCatching {
+        val certBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val flags = PackageManager.GET_SIGNING_CERTIFICATES
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(packageName, flags)
+            }
+            val signingInfo = info.signingInfo ?: return@runCatching null
+            val signers = if (signingInfo.hasMultipleSigners()) {
+                signingInfo.apkContentsSigners
+            } else {
+                signingInfo.signingCertificateHistory
+            }
+            signers?.firstOrNull()?.toByteArray()
+        } else {
+            @Suppress("DEPRECATION")
+            val info = pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
+            @Suppress("DEPRECATION")
+            info.signatures?.firstOrNull()?.toByteArray()
+        } ?: return@runCatching null
+
+        val digest = MessageDigest.getInstance("SHA-256").digest(certBytes)
+        buildString(8) {
+            for (i in 0 until 4) {
+                append(String.format(Locale.US, "%02X", digest[i]))
+            }
+        }
+    }.getOrNull()
 
     fun openPocketLedger(context: Context, matchedPackageName: String?): Boolean {
         val pm = context.packageManager
@@ -277,16 +344,24 @@ object PocketLedgerRepository {
         if (!fromQuery.isNullOrBlank()) return fromQuery
 
         // Fallback: openInputStream() in case Pocket Ledger streams raw JSON bytes
-        val fromStream = runCatching {
+        val fromStream = try {
             resolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-        }.getOrNull()
+        } catch (se: SecurityException) {
+            throw se
+        } catch (_: Throwable) {
+            null
+        }
         if (!fromStream.isNullOrBlank()) return fromStream
 
         // Fallback: call() bundle
-        val fromCall = runCatching {
+        val fromCall = try {
             val bundle = resolver.call(uri, "get_summary", null, null)
             bundle?.getString("summary_json") ?: bundle?.getString("json") ?: bundle?.getString("data")
-        }.getOrNull()
+        } catch (se: SecurityException) {
+            throw se
+        } catch (_: Throwable) {
+            null
+        }
         return fromCall
     }
 
