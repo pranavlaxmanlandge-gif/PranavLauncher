@@ -99,21 +99,27 @@ object PocketLedgerRepository {
         minimumFractionDigits = 0
     }
 
-    fun formatInr(amount: Double): String = runCatching {
-        inrFormatter.format(amount)
-    }.getOrElse {
-        val sign = if (amount < 0) "-" else ""
-        "${sign}₹${kotlin.math.abs(amount).toLong()}"
+    fun formatInr(amount: Double): String {
+        if (!amount.isFinite()) return "₹0"
+        val rounded = kotlin.math.round(amount).let { if (it == 0.0) 0.0 else it }
+        return runCatching {
+            inrFormatter.format(rounded)
+        }.getOrElse {
+            val sign = if (rounded < 0.0) "-" else ""
+            "${sign}₹${kotlin.math.abs(rounded).toLong()}"
+        }
     }
 
     fun formatCompactInr(amount: Double): String {
-        val sign = if (amount < 0) "-" else ""
+        if (!amount.isFinite()) return "₹0"
         val abs = kotlin.math.abs(amount)
+        if (abs < 0.5) return "₹0"
+        val sign = if (amount < 0.0) "-" else ""
         return when {
             abs >= 1_00_00_000.0 -> "${sign}₹${formatOneDecimal(abs / 1_00_00_000.0)}Cr"
             abs >= 1_00_000.0 -> "${sign}₹${formatOneDecimal(abs / 1_00_000.0)}L"
             abs >= 1_000.0 -> "${sign}₹${formatOneDecimal(abs / 1_000.0)}k"
-            else -> "${sign}₹${abs.toLong()}"
+            else -> "${sign}₹${kotlin.math.round(abs).toLong()}"
         }
     }
 

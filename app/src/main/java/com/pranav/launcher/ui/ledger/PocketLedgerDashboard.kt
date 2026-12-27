@@ -56,8 +56,11 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pranav.launcher.data.LedgerHistoryPoint
@@ -175,7 +178,9 @@ fun PocketLedgerDashboard(
         }
 
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -511,6 +516,39 @@ fun PocketLedgerDashboard(
                     }
                 }
             }
+        }
+
+        // Minimal centered developer credit softly blended above the gesture bar
+        val creditText = remember {
+            buildAnnotatedString {
+                withStyle(
+                    SpanStyle(
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 13.sp,
+                        color = Color(0xFF6E6E6E)
+                    )
+                ) {
+                    append("Developed by ")
+                }
+                withStyle(
+                    SpanStyle(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = Color(0xFFB5B5B5),
+                        letterSpacing = 1.4.sp
+                    )
+                ) {
+                    append("LANDGE")
+                }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp, bottom = 14.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(text = creditText)
         }
     }
 }
