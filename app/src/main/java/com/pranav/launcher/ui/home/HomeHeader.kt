@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -45,6 +46,7 @@ fun HomeHeader(
     showBattery: Boolean,
     batteryState: BatteryState,
     headerEvent: HeaderEventInfo?,
+    onOpenWidgetsPanel: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
@@ -147,33 +149,46 @@ fun HomeHeader(
         }
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
                     .clip(CircleShape)
+                    .clickable { onOpenWidgetsPanel() }
+                    .padding(9.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Widgets,
+                    contentDescription = "Open widgets panel",
+                    tint = palette.textMuted,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
                     .clickable { onOpenSearch() }
-                    .padding(10.dp)
+                    .padding(9.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Search,
                     contentDescription = "Search apps",
                     tint = palette.textSecondary,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(21.dp)
                 )
             }
             Box(
                 modifier = Modifier
                     .clip(CircleShape)
                     .clickable { onOpenSettings() }
-                    .padding(10.dp)
+                    .padding(9.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Settings,
                     contentDescription = "Launcher settings",
                     tint = palette.textSecondary,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(21.dp)
                 )
             }
         }

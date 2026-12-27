@@ -1,7 +1,5 @@
 package com.pranav.launcher.ui.home
 
-import android.appwidget.AppWidgetHost
-import android.appwidget.AppWidgetManager
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -83,7 +81,6 @@ import com.pranav.launcher.ui.components.AlphabetWaveScroller
 import com.pranav.launcher.ui.components.AppIconView
 import com.pranav.launcher.ui.theme.LocalLauncherPalette
 import com.pranav.launcher.ui.widgets.MediaMiniWidget
-import com.pranav.launcher.ui.widgets.WidgetStack
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 
@@ -94,21 +91,15 @@ fun HomeScreen(
     now: LocalDateTime,
     batteryState: BatteryState,
     appRepository: AppRepository,
-    appWidgetHost: AppWidgetHost,
-    appWidgetManager: AppWidgetManager,
     onLaunchApp: (AppEntry) -> Unit,
     onOpenPopupFolder: (AppEntry) -> Unit,
     onOpenNotification: (NotificationPreview, AppEntry) -> Unit,
     onDismissNotification: (String) -> Unit,
+    onOpenWidgetsPanel: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenWidgetManager: () -> Unit,
-    onAddSystemWidget: () -> Unit,
-    onSaveNote: (String) -> Unit,
-    onIncrementCounter: () -> Unit,
-    onDecrementCounter: () -> Unit,
-    onResetCounter: () -> Unit,
     onReorderFavorites: (List<String>) -> Unit,
+    onWaveDragStateChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalLauncherPalette.current
@@ -242,8 +233,8 @@ fun HomeScreen(
                 bottom = 84.dp
             )
         ) {
-            // Item 0: Header + Active Media Mini-Widget + Unlimited Widget Stack
-            item(key = "home_header_widgets", contentType = "header") {
+            // Item 0: Minimalist Header + Active Media Mini-Widget (widgets now live on Page 0)
+            item(key = "home_header", contentType = "header") {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     HomeHeader(
                         now = now,
@@ -251,6 +242,7 @@ fun HomeScreen(
                         showBattery = settings.showBattery,
                         batteryState = batteryState,
                         headerEvent = uiState.headerEvent,
+                        onOpenWidgetsPanel = onOpenWidgetsPanel,
                         onOpenSearch = onOpenSearch,
                         onOpenSettings = onOpenSettings
                     )
@@ -264,27 +256,6 @@ fun HomeScreen(
                     }
 
                     Spacer(modifier = Modifier.height(settings.topWidgetPaddingDp.dp))
-
-                    WidgetStack(
-                        items = settings.widgetItems,
-                        now = now,
-                        use24HourClock = settings.use24HourClock,
-                        showBattery = settings.showBattery,
-                        batteryState = batteryState,
-                        quickNote = settings.quickNote,
-                        tapCount = settings.tapCount,
-                        hapticsEnabled = settings.hapticsEnabled,
-                        appWidgetHost = appWidgetHost,
-                        appWidgetManager = appWidgetManager,
-                        onSaveNote = onSaveNote,
-                        onIncrementCounter = onIncrementCounter,
-                        onDecrementCounter = onDecrementCounter,
-                        onResetCounter = onResetCounter,
-                        onOpenWidgetManager = onOpenWidgetManager,
-                        onAddSystemWidget = onAddSystemWidget
-                    )
-
-                    Spacer(modifier = Modifier.height(18.dp))
                 }
             }
 
@@ -518,6 +489,7 @@ fun HomeScreen(
             },
             onDragStateChanged = { dragging ->
                 isDraggingWave = dragging
+                onWaveDragStateChanged(dragging)
                 if (!dragging) activeLetter = null
             },
             modifier = Modifier

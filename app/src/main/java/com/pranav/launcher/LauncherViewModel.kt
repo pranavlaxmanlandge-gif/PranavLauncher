@@ -66,6 +66,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val appRepo: AppRepository = app.appRepository
     val iconPackManager: IconPackManager = app.iconPackManager
     val shortcutRepo: ShortcutRepository = app.shortcutRepository
+    val widgetRepo = app.widgetRepository
 
     private val _rawInstalledApps = MutableStateFlow<List<AppEntry>>(emptyList())
     private val _isLoading = MutableStateFlow(true)
@@ -450,9 +451,34 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun resizeWidgetItem(itemId: String, heightDp: Int) = viewModelScope.launch {
-        val clamped = heightDp.coerceIn(96, 380)
+        val clamped = heightDp.coerceIn(80, 420)
         prefsRepo.update { s ->
             s.copy(widgetItems = s.widgetItems.map { if (it.id == itemId) it.copy(heightDp = clamped) else it })
+        }
+    }
+
+    /** Validates every saved APP_WIDGET id with AppWidgetManager and prunes dead/uninstalled widgets cleanly. */
+    fun pruneDeadWidgets(
+        isValidAppWidgetId: (Int) -> Boolean,
+        onDeleteAppWidgetId: (Int) -> Unit
+    ) = viewModelScope.launch {
+        prefsRepo.update { s ->
+            val kept = mutableListOf<WidgetStackItem>()
+            var pruned = false
+            for (item in s.widgetItems) {
+                if (item.kind == WidgetItemKind.APP_WIDGET) {
+                    val id = item.appWidgetId
+                    if (id == null || !isValidAppWidgetId(id)) {
+                        if (id != null) onDeleteAppWidgetId(id)
+                        pruned = true
+                    } else {
+                        kept.add(item)
+                    }
+                } else {
+                    kept.add(item)
+                }
+            }
+            if (pruned) s.copy(widgetItems = kept) else s
         }
     }
 

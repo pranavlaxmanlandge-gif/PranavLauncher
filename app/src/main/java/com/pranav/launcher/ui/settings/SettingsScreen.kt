@@ -406,8 +406,8 @@ fun SettingsScreen(
                 SettingsSection(title = "WIDGETS & APPS") {
                     ActionSettingRow(
                         icon = Icons.Rounded.Widgets,
-                        title = "Manage Widget Stack",
-                        subtitle = "${settings.widgetItems.size} cards · Add, reorder, resize or remove",
+                        title = "Open Widgets Panel",
+                        subtitle = "${settings.widgetItems.size} widgets · Swipe right from Home to view or edit",
                         onClick = onOpenWidgetManager
                     )
                     HorizontalDivider(color = palette.hairline, modifier = Modifier.padding(horizontal = 16.dp))
