@@ -1,6 +1,10 @@
 package com.pranav.launcher.ui.settings
 
+import android.app.Activity
+import android.content.Intent
 import android.net.Uri
+import android.util.Log
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -58,17 +62,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pranav.launcher.data.AppEntry
 import com.pranav.launcher.data.AppRepository
+import com.pranav.launcher.data.CustomIconStorageHelper
 import com.pranav.launcher.data.IconPackInfo
 import com.pranav.launcher.data.IconPackManager
 import com.pranav.launcher.data.IconShapeStyle
@@ -77,6 +85,7 @@ import com.pranav.launcher.data.LauncherSettings
 import com.pranav.launcher.ui.components.AppIconView
 import com.pranav.launcher.ui.theme.LocalLauncherPalette
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
@@ -95,14 +104,17 @@ fun CustomizeAppsScreen(
     onIconSizeChange: (Int) -> Unit,
     onShowFavoriteIconsChange: (Boolean) -> Unit,
     onRenameApp: (String, String) -> Unit,
-    onSetCustomIconFromUri: (AppEntry, Uri) -> Unit,
+    onCustomIconSaved: (AppEntry, String) -> Unit,
     onSetCustomIconFromPack: (AppEntry, String) -> Unit,
     onResetCustomIcon: (AppEntry) -> Unit,
     onBack: () -> Unit
 ) {
     val palette = LocalLauncherPalette.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var searchQuery by remember { mutableStateOf("") }
     var editingApp by remember { mutableStateOf<AppEntry?>(null) }
+    var pendingIconAppKey by rememberSaveable { mutableStateOf<String?>(null) }
 
     val filteredApps = remember(allApps, searchQuery) {
         val q = searchQuery.trim().lowercase()
@@ -110,12 +122,53 @@ fun CustomizeAppsScreen(
         else allApps.filter { it.normalizedDisplay.contains(q) || it.normalizedRaw.contains(q) }
     }
 
+    // Immediately copy/decode the selected URI on Dispatchers.IO inside the callback
+    // using the Activity context so the temporary read grant stays valid on Vivo / OriginOS 6.
+    fun handlePickedIconUri(uri: Uri?) {
+        val target = editingApp ?: pendingIconAppKey?.let { key -> allApps.firstOrNull { it.key == key } }
+        pendingIconAppKey = null
+        if (uri == null) return
+        if (target == null) {
+            Toast.makeText(context, "Icon failed: No target app selected", Toast.LENGTH_LONG).show()
+            return
+        }
+        scope.launch {
+            val result = CustomIconStorageHelper.saveCustomIcon(context, target.packageName, uri)
+            result.onSuccess { path ->
+                onCustomIconSaved(target, path)
+            }.onFailure { err ->
+                val msg = CustomIconStorageHelper.formatError(err)
+                Log.e("CustomizeAppsScreen", "Custom icon save failed: $msg", err)
+                Toast.makeText(context, "Icon failed — $msg", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     val iconPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        val target = editingApp
-        if (uri != null && target != null) {
-            onSetCustomIconFromUri(target, uri)
+        handlePickedIconUri(uri)
+    }
+
+    val fallbackGetContentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val uri = if (result.resultCode == Activity.RESULT_OK) result.data?.data else null
+        handlePickedIconUri(uri)
+    }
+
+    fun launchFallbackGalleryPicker() {
+        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "image/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching {
+            fallbackGetContentLauncher.launch(Intent.createChooser(intent, "Select icon image"))
+        }.onFailure { err ->
+            val msg = CustomIconStorageHelper.formatError(err)
+            Log.e("CustomizeAppsScreen", "Fallback picker failed: $msg", err)
+            Toast.makeText(context, "No gallery picker available — $msg", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -370,13 +423,27 @@ fun CustomizeAppsScreen(
                     Text("CUSTOM ICON", style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
                     Button(
                         onClick = {
-                            iconPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            pendingIconAppKey = targetApp.key
+                            runCatching {
+                                iconPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            }.onFailure {
+                                launchFallbackGalleryPicker()
+                            }
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Pick from Gallery")
+                    }
+                    TextButton(
+                        onClick = {
+                            pendingIconAppKey = targetApp.key
+                            launchFallbackGalleryPicker()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Try Classic File / Gallery Picker")
                     }
                     if (!activePack.isNullOrBlank()) {
                         OutlinedButton(

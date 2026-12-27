@@ -591,7 +591,7 @@ class MainActivity : ComponentActivity() {
                                 onIconSizeChange = { viewModel.setIconSizeDp(it) },
                                 onShowFavoriteIconsChange = { viewModel.setShowFavoriteIcons(it) },
                                 onRenameApp = { key, name -> viewModel.renameApp(key, name) },
-                                onSetCustomIconFromUri = { app, uri -> viewModel.setCustomAppIconFromUri(app, uri) },
+                                onCustomIconSaved = { app, path -> viewModel.commitSavedCustomIcon(app, path) },
                                 onSetCustomIconFromPack = { app, drawable -> viewModel.setCustomAppIconFromPack(app, drawable) },
                                 onResetCustomIcon = { app -> viewModel.resetCustomAppIcon(app) },
                                 onBack = { currentRoute = LauncherRoute.SETTINGS }

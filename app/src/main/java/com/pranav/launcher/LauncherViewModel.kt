@@ -373,21 +373,27 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun commitSavedCustomIcon(appEntry: AppEntry, path: String) {
+        viewModelScope.launch {
+            prefsRepo.update { s ->
+                val paths = s.customIconPaths.toMutableMap()
+                val packDrawables = s.customIconPackDrawables.toMutableMap()
+                paths[appEntry.key] = path
+                packDrawables.remove(appEntry.key)
+                s.copy(customIconPaths = paths, customIconPackDrawables = packDrawables)
+            }
+            invalidateIconCacheFor(appEntry.packageName)
+            _messages.tryEmit("Custom icon saved for ${appEntry.displayName}")
+        }
+    }
+
     fun setCustomAppIconFromUri(appEntry: AppEntry, uri: Uri) {
         viewModelScope.launch {
             val result = CustomIconStorageHelper.saveCustomIcon(app, appEntry.packageName, uri)
             result.onSuccess { path ->
-                prefsRepo.update { s ->
-                    val paths = s.customIconPaths.toMutableMap()
-                    val packDrawables = s.customIconPackDrawables.toMutableMap()
-                    paths[appEntry.key] = path
-                    packDrawables.remove(appEntry.key)
-                    s.copy(customIconPaths = paths, customIconPackDrawables = packDrawables)
-                }
-                invalidateIconCacheFor(appEntry.packageName)
-                _messages.tryEmit("Custom icon saved for ${appEntry.displayName}")
+                commitSavedCustomIcon(appEntry, path)
             }.onFailure { err ->
-                _messages.tryEmit("Icon failed: ${err.localizedMessage ?: "unknown error"}")
+                _messages.tryEmit("Icon failed — ${CustomIconStorageHelper.formatError(err)}")
             }
         }
     }
