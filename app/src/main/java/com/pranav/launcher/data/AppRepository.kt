@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
@@ -16,6 +17,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 
 class AppRepository(
     private val context: Context,
@@ -25,88 +27,144 @@ class AppRepository(
     private val packageManager: PackageManager = context.packageManager
     private val ownPackage: String = context.packageName
 
-    // In-memory LRU cache of exact-size ImageBitmaps so 120Hz scrolling NEVER decodes or allocates on the UI thread.
     private val iconCache = LruCache<String, ImageBitmap>(320)
 
-    private fun cacheKey(iconPackPkg: String?, appKey: String, sizePx: Int): String =
-        "${iconPackPkg.orEmpty()}|$appKey|$sizePx"
+    private fun cacheKey(
+        iconPackPkg: String?,
+        customIconPath: String?,
+        customPackDrawable: String?,
+        appKey: String,
+        sizePx: Int,
+        cacheVersion: Int
+    ): String = "${iconPackPkg.orEmpty()}|${customIconPath.orEmpty()}|${customPackDrawable.orEmpty()}|$appKey|$sizePx|$cacheVersion"
 
-    suspend fun loadInstalledApps(customNames: Map<String, String>): List<AppEntry> =
-        withContext(Dispatchers.IO) {
-            val intent = Intent(Intent.ACTION_MAIN).apply {
-                addCategory(Intent.CATEGORY_LAUNCHER)
-            }
-            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                packageManager.queryIntentActivities(
-                    intent,
-                    PackageManager.ResolveInfoFlags.of(0)
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                packageManager.queryIntentActivities(intent, 0)
-            }
-
-            resolved
-                .asSequence()
-                .mapNotNull { info ->
-                    val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
-                    val cls = info.activityInfo?.name ?: return@mapNotNull null
-                    if (pkg == ownPackage) return@mapNotNull null
-                    val rawLabel = info.loadLabel(packageManager)?.toString()?.trim()
-                        ?.takeIf { it.isNotEmpty() } ?: pkg
-                    val key = "$pkg/$cls"
-                    AppEntry(
-                        packageName = pkg,
-                        activityName = cls,
-                        rawLabel = rawLabel,
-                        customLabel = customNames[key]
-                    )
-                }
-                .distinctBy { it.key }
-                .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.displayName })
-                .toList()
+    suspend fun loadInstalledApps(
+        customNames: Map<String, String>,
+        customIconPaths: Map<String, String>
+    ): List<AppEntry> = withContext(Dispatchers.IO) {
+        val intent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.queryIntentActivities(intent, 0)
         }
 
-    fun getCachedIcon(appKey: String, iconPackPackage: String?, targetSizePx: Int): ImageBitmap? =
-        iconCache.get(cacheKey(iconPackPackage, appKey, targetSizePx))
+        resolved
+            .asSequence()
+            .mapNotNull { info ->
+                val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
+                val cls = info.activityInfo?.name ?: return@mapNotNull null
+                if (pkg == ownPackage) return@mapNotNull null
+                val rawLabel = info.loadLabel(packageManager)?.toString()?.trim()
+                    ?.takeIf { it.isNotEmpty() } ?: pkg
+                val key = "$pkg/$cls"
+                AppEntry(
+                    packageName = pkg,
+                    activityName = cls,
+                    rawLabel = rawLabel,
+                    customLabel = customNames[key],
+                    customIconPath = customIconPaths[key] ?: customIconPaths[pkg]
+                )
+            }
+            .distinctBy { it.key }
+            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.displayName })
+            .toList()
+    }
+
+    fun getCachedIcon(
+        appKey: String,
+        iconPackPackage: String?,
+        customIconPath: String?,
+        customPackDrawable: String?,
+        targetSizePx: Int,
+        cacheVersion: Int
+    ): ImageBitmap? = iconCache.get(
+        cacheKey(iconPackPackage, customIconPath, customPackDrawable, appKey, targetSizePx, cacheVersion)
+    )
 
     suspend fun loadIconBitmap(
         entry: AppEntry,
         iconPackPackage: String?,
-        targetSizePx: Int
+        customPackDrawable: String?,
+        targetSizePx: Int,
+        cacheVersion: Int
     ): ImageBitmap? = withContext(Dispatchers.IO) {
         val safeSize = targetSizePx.coerceIn(40, 224)
-        val key = cacheKey(iconPackPackage, entry.key, safeSize)
+        val key = cacheKey(iconPackPackage, entry.customIconPath, customPackDrawable, entry.key, safeSize, cacheVersion)
         iconCache.get(key)?.let { return@withContext it }
 
         runCatching {
+            // 1. Custom gallery image stored in app private filesDir/icons/
+            val customPath = entry.customIconPath
+            if (!customPath.isNullOrBlank()) {
+                val file = File(customPath)
+                if (file.exists()) {
+                    val decoded = BitmapFactory.decodeFile(file.absolutePath)
+                    if (decoded != null) {
+                        val scaled = if (decoded.width == safeSize && decoded.height == safeSize) {
+                            decoded
+                        } else {
+                            Bitmap.createScaledBitmap(decoded, safeSize, safeSize, true).also {
+                                if (it !== decoded) decoded.recycle()
+                            }
+                        }
+                        val img = scaled.asImageBitmap()
+                        iconCache.put(key, img)
+                        return@withContext img
+                    }
+                }
+            }
+
+            // 2. Explicit drawable chosen from an installed icon pack
             val component = ComponentName(entry.packageName, entry.activityName)
-            // 1. Try active third-party Icon Pack first
+            if (!iconPackPackage.isNullOrBlank() && !customPackDrawable.isNullOrBlank()) {
+                iconPackManager.ensureLoaded(iconPackPackage)
+                val explicitDrawable = iconPackManager.loadDrawableByName(iconPackPackage, customPackDrawable)
+                if (explicitDrawable != null) {
+                    val img = drawableToExactBitmap(explicitDrawable, safeSize).asImageBitmap()
+                    iconCache.put(key, img)
+                    return@withContext img
+                }
+            }
+
+            // 3. Global third-party Icon Pack mapping
             val packDrawable = if (!iconPackPackage.isNullOrBlank()) {
                 iconPackManager.ensureLoaded(iconPackPackage)
                 iconPackManager.loadIconDrawable(component, iconPackPackage)
             } else {
                 null
             }
-            // 2. Fallback cleanly to system adaptive / launcher icon
+
+            // 4. System default adaptive/launcher icon fallback
             val drawable = packDrawable ?: packageManager.getActivityIcon(component)
-            val bitmap = drawableToExactBitmap(drawable, safeSize)
-            val imageBitmap = bitmap.asImageBitmap()
+            val imageBitmap = drawableToExactBitmap(drawable, safeSize).asImageBitmap()
             iconCache.put(key, imageBitmap)
             imageBitmap
         }.getOrNull()
     }
 
-    /** Pre-warms icons for the visible favorites/first screen items on Dispatchers.IO. */
     suspend fun prewarmIcons(
         apps: List<AppEntry>,
         iconPackPackage: String?,
-        targetSizePx: Int
+        customPackDrawables: Map<String, String>,
+        targetSizePx: Int,
+        cacheVersion: Int
     ) = withContext(Dispatchers.IO) {
         if (!iconPackPackage.isNullOrBlank()) {
             iconPackManager.ensureLoaded(iconPackPackage)
         }
-        apps.forEach { loadIconBitmap(it, iconPackPackage, targetSizePx) }
+        apps.forEach {
+            loadIconBitmap(
+                entry = it,
+                iconPackPackage = iconPackPackage,
+                customPackDrawable = customPackDrawables[it.key],
+                targetSizePx = targetSizePx,
+                cacheVersion = cacheVersion
+            )
+        }
     }
 
     fun clearIconCacheForPackage(packageName: String) {
@@ -159,9 +217,7 @@ class AppRepository(
     private fun drawableToExactBitmap(drawable: Drawable, sizePx: Int): Bitmap {
         if (drawable is BitmapDrawable && drawable.bitmap != null) {
             val bmp = drawable.bitmap
-            if (bmp.width == sizePx && bmp.height == sizePx) {
-                return bmp
-            }
+            if (bmp.width == sizePx && bmp.height == sizePx) return bmp
             if (bmp.width <= sizePx * 3 && bmp.height <= sizePx * 3) {
                 return Bitmap.createScaledBitmap(bmp, sizePx, sizePx, true)
             }
@@ -173,7 +229,6 @@ class AppRepository(
         return bitmap
     }
 
-    /** Picks sensible initial favorites from commonly installed apps on first launch only. */
     fun pickDefaultFavorites(apps: List<AppEntry>): List<String> {
         val preferredPackages = listOf(
             "com.google.android.dialer",
@@ -202,6 +257,6 @@ class AppRepository(
         if (picked.isEmpty()) {
             picked.addAll(apps.take(5).map { it.key })
         }
-        return picked
+        return picked.take(MAX_FAVORITES)
     }
 }

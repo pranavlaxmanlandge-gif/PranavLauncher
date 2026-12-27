@@ -96,10 +96,22 @@ class IconPackManager(private val context: Context) {
         val fullKey = "ComponentInfo{${component.packageName}/${component.className}}"
         val shortKey = component.packageName
         val drawableName = componentToDrawable[fullKey] ?: componentToDrawable[shortKey] ?: return null
+        return loadDrawableByName(iconPackPackage, drawableName)
+    }
+
+    fun loadDrawableByName(iconPackPackage: String, drawableName: String): Drawable? {
+        if (loadedPackage != iconPackPackage) return null
+        val resources = packResources ?: return null
         val resId = resources.getIdentifier(drawableName, "drawable", iconPackPackage)
         if (resId == 0) return null
         return runCatching { resources.getDrawable(resId, null) }.getOrNull()
     }
+
+    suspend fun getAvailableDrawables(iconPackPackage: String, limit: Int = 240): List<String> =
+        withContext(Dispatchers.IO) {
+            ensureLoaded(iconPackPackage)
+            componentToDrawable.values.distinct().sorted().take(limit)
+        }
 
     fun drawableToExactBitmap(drawable: Drawable, sizePx: Int): Bitmap {
         val safeSize = sizePx.coerceIn(32, 256)
@@ -113,7 +125,6 @@ class IconPackManager(private val context: Context) {
     private fun parseAppFilter(resources: Resources, packageName: String): Map<String, String> {
         val map = HashMap<String, String>(512)
 
-        // 1. Try res/xml/appfilter.xml
         val xmlResId = resources.getIdentifier("appfilter", "xml", packageName)
         if (xmlResId != 0) {
             runCatching {
@@ -124,7 +135,6 @@ class IconPackManager(private val context: Context) {
             if (map.isNotEmpty()) return map
         }
 
-        // 2. Try assets/appfilter.xml
         runCatching {
             val stream: InputStream = resources.assets.open("appfilter.xml")
             stream.use { input ->
@@ -145,7 +155,6 @@ class IconPackManager(private val context: Context) {
                 val drawable = parser.getAttributeValue(null, "drawable")
                 if (!component.isNullOrBlank() && !drawable.isNullOrBlank()) {
                     map[component] = drawable
-                    // Also index package-only fallback if absent
                     if (component.startsWith("ComponentInfo{") && component.contains('/')) {
                         val pkg = component.removePrefix("ComponentInfo{").substringBefore('/')
                         if (pkg.isNotBlank() && pkg !in map) {

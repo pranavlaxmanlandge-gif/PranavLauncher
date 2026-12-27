@@ -16,23 +16,39 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.pranav.launcher.data.AppEntry
 import com.pranav.launcher.data.AppRepository
+import com.pranav.launcher.data.IconShapeStyle
 import com.pranav.launcher.data.IconStyle
 import com.pranav.launcher.ui.theme.LocalLauncherPalette
+
+fun shapeForIconStyle(shapeStyle: IconShapeStyle, size: Dp): Shape = when (shapeStyle) {
+    IconShapeStyle.CIRCLE -> CircleShape
+    IconShapeStyle.ROUNDED_SQUARE -> RoundedCornerShape(size * 0.24f)
+    IconShapeStyle.SQUIRCLE -> RoundedCornerShape(size * 0.36f)
+    IconShapeStyle.TEARDROP -> RoundedCornerShape(
+        topStart = size * 0.5f,
+        topEnd = size * 0.5f,
+        bottomEnd = size * 0.14f,
+        bottomStart = size * 0.5f
+    )
+}
 
 @Composable
 fun AppIconView(
     entry: AppEntry,
     appRepository: AppRepository,
     iconStyle: IconStyle,
+    iconShape: IconShapeStyle = IconShapeStyle.ROUNDED_SQUARE,
     iconPackPackage: String? = null,
+    customPackDrawable: String? = null,
+    cacheVersion: Int = 0,
     size: Dp = 38.dp,
-    hasNotification: Boolean = false,
     forceShowIcon: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -44,16 +60,7 @@ fun AppIconView(
     }
 
     when (effectiveStyle) {
-        IconStyle.TEXT_ONLY -> {
-            if (hasNotification) {
-                Box(
-                    modifier = modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(palette.notificationDot)
-                )
-            }
-        }
+        IconStyle.TEXT_ONLY -> Unit
 
         IconStyle.MONOCHROME_DOT -> {
             Box(
@@ -62,30 +69,37 @@ fun AppIconView(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(if (hasNotification) 9.dp else 6.dp)
+                        .size(6.dp)
                         .clip(CircleShape)
-                        .background(
-                            if (hasNotification) palette.notificationDot
-                            else palette.textSecondary.copy(alpha = 0.65f)
-                        )
+                        .background(palette.textSecondary.copy(alpha = 0.7f))
                 )
             }
         }
 
         IconStyle.ROUNDED_ICON, IconStyle.GRAYSCALE_ICON -> {
             val targetPx = with(LocalDensity.current) { size.roundToPx().coerceIn(48, 192) }
-            val cached = remember(entry.key, iconPackPackage, targetPx) {
-                appRepository.getCachedIcon(entry.key, iconPackPackage, targetPx)
+            val cached = remember(entry.key, entry.customIconPath, iconPackPackage, customPackDrawable, targetPx, cacheVersion) {
+                appRepository.getCachedIcon(
+                    appKey = entry.key,
+                    iconPackPackage = iconPackPackage,
+                    customIconPath = entry.customIconPath,
+                    customPackDrawable = customPackDrawable,
+                    targetSizePx = targetPx,
+                    cacheVersion = cacheVersion
+                )
             }
             val imageBitmap by produceState<ImageBitmap?>(
                 initialValue = cached,
                 key1 = entry.key,
-                key2 = iconPackPackage,
-                key3 = targetPx
+                key2 = "${entry.customIconPath}|$iconPackPackage|$customPackDrawable|$targetPx|$cacheVersion"
             ) {
-                if (value == null) {
-                    value = appRepository.loadIconBitmap(entry, iconPackPackage, targetPx)
-                }
+                value = appRepository.loadIconBitmap(
+                    entry = entry,
+                    iconPackPackage = iconPackPackage,
+                    customPackDrawable = customPackDrawable,
+                    targetSizePx = targetPx,
+                    cacheVersion = cacheVersion
+                )
             }
 
             val grayscaleFilter = remember(effectiveStyle) {
@@ -96,7 +110,7 @@ fun AppIconView(
                 }
             }
 
-            val shape = RoundedCornerShape(size * 0.28f)
+            val shape = remember(iconShape, size) { shapeForIconStyle(iconShape, size) }
             Box(
                 modifier = modifier
                     .size(size)

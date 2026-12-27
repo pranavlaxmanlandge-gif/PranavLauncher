@@ -51,6 +51,7 @@ object BackupManager {
             restoredBuiltIns + currentLiveAppWidgets
         }
         return restored.copy(
+            favorites = restored.favorites.distinct().take(MAX_FAVORITES),
             fontScale = restored.fontScale.coerceIn(0.85f, 1.35f),
             listSpacingDp = restored.listSpacingDp.coerceIn(0, 20),
             topWidgetPaddingDp = restored.topWidgetPaddingDp.coerceIn(0, 96),

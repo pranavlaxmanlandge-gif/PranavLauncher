@@ -1,9 +1,8 @@
 package com.pranav.launcher.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,26 +30,23 @@ import androidx.compose.ui.unit.dp
 import com.pranav.launcher.ui.theme.LocalLauncherPalette
 
 /**
- * Compact Vivo / OriginOS 6 Setup & Smoothness checklist inside Launcher Settings.
+ * Clean, lightweight Setup & Smoothness checklist (Vivo / OriginOS ready).
+ * Only keeps Default Home, Screen Time Usage Access, and Battery/Autostart settings.
  */
 @Composable
 fun SetupChecklistCard(
     isDefaultHome: Boolean,
-    isNotificationEnabled: Boolean,
-    isAccessibilityEnabled: Boolean,
-    isDeviceAdminEnabled: Boolean,
+    hasUsageAccess: Boolean,
     onSetDefaultHome: () -> Unit,
-    onOpenNotifications: () -> Unit,
+    onOpenUsageAccess: () -> Unit,
     onOpenBatteryAutostart: () -> Unit,
-    onOpenAccessibility: () -> Unit,
-    onEnableDeviceAdmin: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalLauncherPalette.current
 
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
-            text = "SETUP & SMOOTHNESS (VIVO / ORIGINOS 6)",
+            text = "SETUP & SMOOTHNESS",
             style = MaterialTheme.typography.labelSmall,
             color = palette.textMuted,
             modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
@@ -70,53 +66,19 @@ fun SetupChecklistCard(
             )
             HorizontalDivider(color = palette.hairline, modifier = Modifier.padding(horizontal = 16.dp))
             ChecklistRow(
-                done = isNotificationEnabled,
-                title = "Notification Access",
-                subtitle = if (isNotificationEnabled) "Inline previews & media widget active" else "Enables inline dots, previews & media controls",
-                onClick = onOpenNotifications
+                done = hasUsageAccess,
+                title = "Usage Access (Screen Time)",
+                subtitle = if (hasUsageAccess) "Today's screen time active in Home Header" else "Optional — shows today's screen time on Home",
+                onClick = onOpenUsageAccess
             )
             HorizontalDivider(color = palette.hairline, modifier = Modifier.padding(horizontal = 16.dp))
             ChecklistRow(
                 done = false,
                 neutral = true,
-                title = "Battery / Autostart Unrestricted",
-                subtitle = "Keep listener alive on OriginOS 6 (High background usage)",
+                title = "Battery / Autostart Settings",
+                subtitle = "Keep launcher responsive on Vivo / OriginOS",
                 onClick = onOpenBatteryAutostart
             )
-            HorizontalDivider(color = palette.hairline, modifier = Modifier.padding(horizontal = 16.dp))
-            ChecklistRow(
-                done = isAccessibilityEnabled || isDeviceAdminEnabled,
-                title = "Double-Tap Screen Lock",
-                subtitle = when {
-                    isAccessibilityEnabled -> "Accessibility lock active (keeps biometrics)"
-                    isDeviceAdminEnabled -> "Device Admin fallback lock active"
-                    else -> "Tap to enable Accessibility (recommended)"
-                },
-                onClick = onOpenAccessibility
-            )
-            if (!isAccessibilityEnabled) {
-                HorizontalDivider(color = palette.hairline, modifier = Modifier.padding(horizontal = 16.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onEnableDeviceAdmin)
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (isDeviceAdminEnabled) "Device Admin lock fallback enabled" else "Or use Device Admin lock fallback",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (isDeviceAdminEnabled) palette.accent else palette.textSecondary
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = palette.textMuted,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
         }
     }
 }

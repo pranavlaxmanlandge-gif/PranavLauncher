@@ -1,6 +1,5 @@
 package com.pranav.launcher
 
-import android.Manifest
 import android.app.Activity
 import android.app.WallpaperManager
 import android.appwidget.AppWidgetHost
@@ -31,6 +30,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -43,11 +43,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pranav.launcher.data.AppEntry
 import com.pranav.launcher.data.BatteryState
+import com.pranav.launcher.data.SwipeLeftActionType
 import com.pranav.launcher.data.WallpaperContrastState
 import com.pranav.launcher.data.WidgetPickerEntry
 import com.pranav.launcher.service.DeviceSystemHelper
@@ -55,13 +65,17 @@ import com.pranav.launcher.service.PackageChangeReceiver
 import com.pranav.launcher.ui.components.PopupFolderSheet
 import com.pranav.launcher.ui.home.HomeScreen
 import com.pranav.launcher.ui.home.SearchOverlay
+import com.pranav.launcher.ui.settings.CustomizeAppsScreen
+import com.pranav.launcher.ui.settings.HomeHeaderSettingsScreen
 import com.pranav.launcher.ui.settings.SettingsScreen
+import com.pranav.launcher.ui.settings.WallpaperSettingsScreen
 import com.pranav.launcher.ui.theme.LocalLauncherPalette
 import com.pranav.launcher.ui.theme.PranavLauncherTheme
 import com.pranav.launcher.ui.theme.paletteFor
 import com.pranav.launcher.ui.widgets.WidgetPickerSheet
 import com.pranav.launcher.ui.widgets.WidgetsPanel
 import com.pranav.launcher.ui.widgets.buildAppWidgetOptionsBundle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -69,7 +83,10 @@ import java.time.LocalDateTime
 private enum class LauncherRoute {
     MAIN,
     SEARCH,
-    SETTINGS
+    SETTINGS,
+    SETTINGS_HEADER,
+    SETTINGS_WALLPAPER,
+    SETTINGS_CUSTOMIZE_APPS
 }
 
 class MainActivity : ComponentActivity() {
@@ -84,6 +101,7 @@ class MainActivity : ComponentActivity() {
     private var pendingWidgetLabel: String = ""
     private var pendingWidgetHeightDp: Int = 148
     private var pendingWidgetWidthDp: Int = 320
+    private var pendingWidgetSpan: Int = 2
 
     private val currentTimeState = mutableStateOf(LocalDateTime.now())
     private val batteryState = mutableStateOf(BatteryState())
@@ -92,17 +110,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var packageChangeReceiver: PackageChangeReceiver
     private lateinit var systemTickReceiver: BroadcastReceiver
     private var wallpaperColorsListener: WallpaperManager.OnColorsChangedListener? = null
-
-    private val calendarPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            viewModel.refreshHeaderEvent()
-            Toast.makeText(this, "Next calendar event enabled", Toast.LENGTH_SHORT).show()
-        } else {
-            Toast.makeText(this, "Calendar access denied — showing next alarm instead", Toast.LENGTH_SHORT).show()
-        }
-    }
 
     private val bindWidgetLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -157,7 +164,6 @@ class MainActivity : ComponentActivity() {
         currentTimeState.value = LocalDateTime.now()
         wallpaperContrastState.value = DeviceSystemHelper.getWallpaperContrast(this)
 
-        // Prune dead or uninstalled widget IDs on startup
         pruneDeadWidgetsSafely()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
@@ -190,7 +196,7 @@ class MainActivity : ComponentActivity() {
                     Intent.ACTION_TIMEZONE_CHANGED,
                     Intent.ACTION_DATE_CHANGED -> {
                         currentTimeState.value = LocalDateTime.now()
-                        viewModel.refreshHeaderEvent()
+                        viewModel.refreshHeaderTelemetry()
                     }
                     Intent.ACTION_BATTERY_CHANGED -> {
                         batteryState.value = DeviceSystemHelper.getBatteryState(this@MainActivity)
@@ -218,8 +224,18 @@ class MainActivity : ComponentActivity() {
             val iconPacks by viewModel.installedIconPacks.collectAsStateWithLifecycle()
             val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
             val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
+            val customWallpaper by viewModel.customWallpaperBitmap.collectAsStateWithLifecycle()
+            val cacheVersion by viewModel.iconCacheVersion.collectAsStateWithLifecycle()
             val wallpaperContrast by wallpaperContrastState
             val palette = paletteFor(uiState.settings.themeMode, wallpaperContrast)
+
+            // Tick every second ONLY when Show Seconds is enabled (zero idle battery drain otherwise!).
+            LaunchedEffect(uiState.settings.header.showSeconds) {
+                while (uiState.settings.header.showSeconds) {
+                    currentTimeState.value = LocalDateTime.now()
+                    delay(1000L)
+                }
+            }
 
             LaunchedEffect(palette.isDark) {
                 val style = if (palette.isDark) {
@@ -230,8 +246,8 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
 
-            LaunchedEffect(uiState.settings.showWallpaperBehindHome) {
-                if (uiState.settings.showWallpaperBehindHome) {
+            LaunchedEffect(uiState.settings.showWallpaperBehindHome, uiState.settings.useCustomWallpaper) {
+                if (uiState.settings.showWallpaperBehindHome && !uiState.settings.useCustomWallpaper) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
                     window.setBackgroundDrawableResource(android.R.color.transparent)
                 } else {
@@ -252,9 +268,72 @@ class MainActivity : ComponentActivity() {
 
             val pagerState = rememberPagerState(initialPage = PAGE_HOME, pageCount = { 2 })
             val pagerScope = rememberCoroutineScope()
+            val density = LocalDensity.current
+            val swipeLeftThresholdPx = with(density) { 68.dp.toPx() }
 
             val now by currentTimeState
             val battery by batteryState
+
+            fun runSwipeLeftAction() {
+                val action = uiState.settings.swipeLeftAction
+                when (action.type) {
+                    SwipeLeftActionType.NONE -> Unit
+                    SwipeLeftActionType.CAMERA -> DeviceSystemHelper.openCamera(this@MainActivity)
+                    SwipeLeftActionType.DIALER -> DeviceSystemHelper.openDialer(this@MainActivity)
+                    SwipeLeftActionType.FLASHLIGHT -> DeviceSystemHelper.toggleFlashlight(this@MainActivity)
+                    SwipeLeftActionType.CALCULATOR -> DeviceSystemHelper.openCalculator(this@MainActivity)
+                    SwipeLeftActionType.SEARCH -> {
+                        viewModel.clearSearchQuery()
+                        currentRoute = LauncherRoute.SEARCH
+                    }
+                    SwipeLeftActionType.NOTIFICATION_SHADE -> DeviceSystemHelper.expandNotificationShade(this@MainActivity)
+                    SwipeLeftActionType.SETTINGS -> currentRoute = LauncherRoute.SETTINGS
+                    SwipeLeftActionType.APP -> {
+                        val app = action.appKey?.let { uiState.appsByKey[it] }
+                        if (app != null) viewModel.launchApp(app)
+                        else Toast.makeText(this@MainActivity, "Pick an app in Settings → Swipe Left Action", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+
+            // Captures unconsumed leftward overscroll on Page 1 (Home) so Swipe Left works smoothly
+            // with ZERO conflict against HorizontalPager swipe-right (Widgets) or A-Z wave scroller!
+            val pagerSwipeLeftConnection = remember(swipeLeftThresholdPx, uiState.settings.swipeLeftAction, isDraggingWave) {
+                object : NestedScrollConnection {
+                    var leftAccum = 0f
+                    var fired = false
+
+                    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                        if (source == NestedScrollSource.UserInput && available.x > 0f) {
+                            leftAccum = 0f
+                        }
+                        return Offset.Zero
+                    }
+
+                    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                        if (source == NestedScrollSource.UserInput &&
+                            !fired &&
+                            !isDraggingWave &&
+                            pagerState.currentPage == PAGE_HOME &&
+                            available.x < 0f
+                        ) {
+                            leftAccum += -available.x
+                            if (leftAccum >= swipeLeftThresholdPx) {
+                                fired = true
+                                leftAccum = 0f
+                                runSwipeLeftAction()
+                            }
+                        }
+                        return Offset.Zero
+                    }
+
+                    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                        leftAccum = 0f
+                        fired = false
+                        return Velocity.Zero
+                    }
+                }
+            }
 
             PranavLauncherTheme(
                 themeMode = uiState.settings.themeMode,
@@ -262,7 +341,6 @@ class MainActivity : ComponentActivity() {
             ) {
                 val activePalette = LocalLauncherPalette.current
 
-                // Smart Back button: Page 0 (Widgets) -> smoothly returns to Page 1 (Home); Home never exits.
                 BackHandler(
                     enabled = currentRoute == LauncherRoute.MAIN &&
                         popupFolderAnchorKey == null &&
@@ -278,17 +356,44 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val rootColor = if (uiState.settings.showWallpaperBehindHome && currentRoute == LauncherRoute.MAIN) {
-                    Color.Transparent
-                } else {
-                    activePalette.background
-                }
+                val hasCustomWallpaperLayer = uiState.settings.useCustomWallpaper && customWallpaper != null
+                val useTransparentPager = hasCustomWallpaperLayer || uiState.settings.showWallpaperBehindHome
 
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(rootColor)
+                        .background(
+                            if (useTransparentPager && currentRoute == LauncherRoute.MAIN) Color.Transparent
+                            else activePalette.background
+                        )
                 ) {
+                    // Shared Wallpaper layer rendered behind BOTH Widgets Panel (Page 0) and Home (Page 1)
+                    if (currentRoute == LauncherRoute.MAIN && hasCustomWallpaperLayer && customWallpaper != null) {
+                        Image(
+                            bitmap = customWallpaper!!,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (uiState.settings.wallpaperBlurDp > 0.5f) {
+                                        Modifier.blur(uiState.settings.wallpaperBlurDp.dp)
+                                    } else Modifier
+                                )
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = uiState.settings.wallpaperDimAlpha))
+                        )
+                    } else if (currentRoute == LauncherRoute.MAIN && uiState.settings.showWallpaperBehindHome) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = uiState.settings.wallpaperDimAlpha))
+                        )
+                    }
+
                     AnimatedContent(
                         targetState = currentRoute,
                         transitionSpec = {
@@ -312,22 +417,26 @@ class MainActivity : ComponentActivity() {
                                 state = pagerState,
                                 userScrollEnabled = !isDraggingWave,
                                 beyondViewportPageCount = 1,
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .nestedScroll(pagerSwipeLeftConnection)
                             ) { page ->
                                 when (page) {
                                     PAGE_WIDGETS -> WidgetsPanel(
                                         activity = this@MainActivity,
                                         items = uiState.settings.widgetItems,
+                                        panelSettings = uiState.settings.widgetsPanel,
                                         now = now,
-                                        use24HourClock = uiState.settings.use24HourClock,
-                                        showBattery = uiState.settings.showBattery,
-                                        showWallpaperBehindHome = uiState.settings.showWallpaperBehindHome,
+                                        use24HourClock = uiState.settings.header.use24HourClock,
+                                        showBattery = uiState.settings.header.showBattery,
+                                        useTransparentRoot = useTransparentPager,
                                         batteryState = battery,
                                         quickNote = uiState.settings.quickNote,
                                         tapCount = uiState.settings.tapCount,
                                         hapticsEnabled = uiState.settings.hapticsEnabled,
                                         appWidgetHost = appWidgetHost,
                                         appWidgetManager = appWidgetManager,
+                                        onUpdatePanelSettings = { viewModel.updateWidgetsPanel(it) },
                                         onOpenWidgetPicker = { showWidgetPicker = true },
                                         onReturnToHome = {
                                             pagerScope.launch {
@@ -342,7 +451,8 @@ class MainActivity : ComponentActivity() {
                                         onDecrementCounter = { viewModel.decrementCounter() },
                                         onResetCounter = { viewModel.resetCounter() },
                                         onMoveItem = { id, delta -> viewModel.moveWidgetItem(id, delta) },
-                                        onResizeItem = { id, heightDp -> viewModel.resizeWidgetItem(id, heightDp) },
+                                        onResizeHeight = { id, heightDp -> viewModel.resizeWidgetItem(id, heightDp) },
+                                        onResizeSpan = { id, span -> viewModel.setWidgetColumnSpan(id, span) },
                                         onReconfigureWidget = { id -> reconfigureWidget(id) },
                                         onRemoveItem = { id ->
                                             viewModel.removeWidgetItem(id) { widgetId ->
@@ -355,11 +465,10 @@ class MainActivity : ComponentActivity() {
                                         uiState = uiState,
                                         now = now,
                                         batteryState = battery,
+                                        cacheVersion = cacheVersion,
                                         appRepository = viewModel.appRepo,
                                         onLaunchApp = { viewModel.launchApp(it) },
                                         onOpenPopupFolder = { popupFolderAnchorKey = it.key },
-                                        onOpenNotification = { preview, app -> viewModel.openNotification(preview, app) },
-                                        onDismissNotification = { viewModel.dismissNotification(it) },
                                         onOpenWidgetsPanel = {
                                             pagerScope.launch {
                                                 pagerState.animateScrollToPage(
@@ -382,9 +491,12 @@ class MainActivity : ComponentActivity() {
                             LauncherRoute.SEARCH -> SearchOverlay(
                                 query = searchQuery,
                                 results = searchResults,
-                                notifications = uiState.notifications,
+                                autoLaunchSingleMatch = uiState.settings.autoLaunchSingleMatch,
                                 iconStyle = uiState.settings.iconStyle,
+                                iconShape = uiState.settings.iconShape,
                                 iconPackPackage = uiState.settings.selectedIconPackPackage,
+                                customPackDrawables = uiState.settings.customIconPackDrawables,
+                                cacheVersion = cacheVersion,
                                 fontScale = uiState.settings.fontScale,
                                 appRepository = viewModel.appRepo,
                                 onQueryChange = { viewModel.updateSearchQuery(it) },
@@ -404,34 +516,14 @@ class MainActivity : ComponentActivity() {
 
                             LauncherRoute.SETTINGS -> SettingsScreen(
                                 uiState = uiState,
-                                installedIconPacks = iconPacks,
                                 wallpaperContrast = wallpaperContrast,
+                                cacheVersion = cacheVersion,
                                 appRepository = viewModel.appRepo,
                                 onBack = { currentRoute = LauncherRoute.MAIN },
-                                onThemeSelected = { viewModel.setThemeMode(it) },
-                                onShowWallpaperChange = { viewModel.setShowWallpaperBehindHome(it) },
-                                onIconStyleSelected = { viewModel.setIconStyle(it) },
-                                onIconPackSelected = { viewModel.setSelectedIconPack(it) },
-                                onRefreshIconPacks = { viewModel.refreshIconPacks() },
-                                onFontScaleChange = { viewModel.setFontScale(it) },
-                                onListSpacingChange = { viewModel.setListSpacingDp(it) },
-                                onTopWidgetPaddingChange = { viewModel.setTopWidgetPaddingDp(it) },
-                                onLeftHandedChange = { viewModel.setLeftHandedMode(it) },
-                                onShowBatteryChange = { viewModel.setShowBattery(it) },
-                                onShowNextEventChange = { viewModel.setShowNextEvent(it) },
-                                onRequestCalendarPermission = {
-                                    calendarPermissionLauncher.launch(Manifest.permission.READ_CALENDAR)
-                                },
-                                onShowMediaWidgetChange = { viewModel.setShowMediaWidget(it) },
-                                onShowNotificationsChange = { viewModel.setShowNotifications(it) },
-                                onHapticsChange = { viewModel.setHapticsEnabled(it) },
-                                onUse24HourChange = { viewModel.setUse24HourClock(it) },
-                                onDoubleTapLockChange = { viewModel.setDoubleTapToLock(it) },
-                                onDeviceAdminFallbackChange = { viewModel.setUseDeviceAdminLockFallback(it) },
-                                onSwipeDownShadeChange = { viewModel.setSwipeDownForShade(it) },
-                                onSwipeUpSearchChange = { viewModel.setSwipeUpForSearch(it) },
-                                onUnhideApp = { viewModel.setAppHidden(it, false) },
-                                onOpenWidgetManager = {
+                                onOpenHeaderSettings = { currentRoute = LauncherRoute.SETTINGS_HEADER },
+                                onOpenWallpaperSettings = { currentRoute = LauncherRoute.SETTINGS_WALLPAPER },
+                                onOpenCustomizeApps = { currentRoute = LauncherRoute.SETTINGS_CUSTOMIZE_APPS },
+                                onOpenWidgetsPanel = {
                                     currentRoute = LauncherRoute.MAIN
                                     pagerScope.launch {
                                         pagerState.animateScrollToPage(
@@ -440,6 +532,16 @@ class MainActivity : ComponentActivity() {
                                         )
                                     }
                                 },
+                                onThemeSelected = { viewModel.setThemeMode(it) },
+                                onFontScaleChange = { viewModel.setFontScale(it) },
+                                onListSpacingChange = { viewModel.setListSpacingDp(it) },
+                                onTopWidgetPaddingChange = { viewModel.setTopWidgetPaddingDp(it) },
+                                onLeftHandedChange = { viewModel.setLeftHandedMode(it) },
+                                onHapticsChange = { viewModel.setHapticsEnabled(it) },
+                                onSwipeUpSearchChange = { viewModel.setSwipeUpForSearch(it) },
+                                onAutoLaunchSingleMatchChange = { viewModel.setAutoLaunchSingleMatch(it) },
+                                onSwipeLeftActionChange = { viewModel.setSwipeLeftAction(it) },
+                                onUnhideApp = { viewModel.setAppHidden(it, false) },
                                 onExportBackup = {
                                     val filename = "pranav-launcher-backup-${LocalDate.now()}.json"
                                     exportBackupLauncher.launch(filename)
@@ -447,6 +549,52 @@ class MainActivity : ComponentActivity() {
                                 onImportBackup = {
                                     importBackupLauncher.launch(arrayOf("application/json", "text/*"))
                                 }
+                            )
+
+                            LauncherRoute.SETTINGS_HEADER -> HomeHeaderSettingsScreen(
+                                now = now,
+                                header = uiState.settings.header,
+                                batteryState = battery,
+                                nextAlarm = uiState.nextAlarm,
+                                screenTime = uiState.screenTime,
+                                onUpdateHeader = { viewModel.updateHeader(it) },
+                                onRefreshTelemetry = { viewModel.refreshHeaderTelemetry() },
+                                onBack = { currentRoute = LauncherRoute.SETTINGS }
+                            )
+
+                            LauncherRoute.SETTINGS_WALLPAPER -> WallpaperSettingsScreen(
+                                customWallpaper = customWallpaper,
+                                useCustomWallpaper = uiState.settings.useCustomWallpaper,
+                                showWallpaperBehindHome = uiState.settings.showWallpaperBehindHome,
+                                dimAlpha = uiState.settings.wallpaperDimAlpha,
+                                blurDp = uiState.settings.wallpaperBlurDp,
+                                onPickApplyInLauncher = { viewModel.applyLauncherWallpaperFromUri(it) },
+                                onPickSetAsSystem = { viewModel.setSystemWallpaperFromUri(it) },
+                                onToggleShowSystemWallpaper = { viewModel.setShowWallpaperBehindHome(it) },
+                                onDimAlphaChange = { viewModel.setWallpaperDimAlpha(it) },
+                                onBlurDpChange = { viewModel.setWallpaperBlurDp(it) },
+                                onResetToDefault = { viewModel.resetCustomWallpaper() },
+                                onBack = { currentRoute = LauncherRoute.SETTINGS }
+                            )
+
+                            LauncherRoute.SETTINGS_CUSTOMIZE_APPS -> CustomizeAppsScreen(
+                                allApps = uiState.allApps,
+                                settings = uiState.settings,
+                                installedIconPacks = iconPacks,
+                                cacheVersion = cacheVersion,
+                                appRepository = viewModel.appRepo,
+                                iconPackManager = viewModel.iconPackManager,
+                                onIconPackSelected = { viewModel.setSelectedIconPack(it) },
+                                onRefreshIconPacks = { viewModel.refreshIconPacks() },
+                                onIconStyleSelected = { viewModel.setIconStyle(it) },
+                                onIconShapeSelected = { viewModel.setIconShape(it) },
+                                onIconSizeChange = { viewModel.setIconSizeDp(it) },
+                                onShowFavoriteIconsChange = { viewModel.setShowFavoriteIcons(it) },
+                                onRenameApp = { key, name -> viewModel.renameApp(key, name) },
+                                onSetCustomIconFromUri = { app, uri -> viewModel.setCustomAppIconFromUri(app, uri) },
+                                onSetCustomIconFromPack = { app, drawable -> viewModel.setCustomAppIconFromPack(app, drawable) },
+                                onResetCustomIcon = { app -> viewModel.resetCustomAppIcon(app) },
+                                onBack = { currentRoute = LauncherRoute.SETTINGS }
                             )
                         }
                     }
@@ -463,17 +611,16 @@ class MainActivity : ComponentActivity() {
                             folderApps = folderApps,
                             allVisibleApps = uiState.visibleApps,
                             isFavorite = isFavorite,
-                            notification = uiState.notifications[anchorApp.packageName],
-                            notificationsByPkg = uiState.notifications,
                             iconStyle = uiState.settings.iconStyle,
+                            iconShape = uiState.settings.iconShape,
                             iconPackPackage = uiState.settings.selectedIconPackPackage,
+                            customPackDrawables = uiState.settings.customIconPackDrawables,
+                            cacheVersion = cacheVersion,
                             appRepository = viewModel.appRepo,
                             shortcutRepository = viewModel.shortcutRepo,
                             onDismiss = { popupFolderAnchorKey = null },
                             onLaunchApp = { viewModel.launchApp(it) },
                             onLaunchShortcut = { viewModel.launchShortcut(it) },
-                            onOpenNotification = { preview, app -> viewModel.openNotification(preview, app) },
-                            onDismissNotification = { viewModel.dismissNotification(it) },
                             onToggleFavorite = { viewModel.toggleFavorite(anchorApp.key) },
                             onRenameApp = { viewModel.renameApp(anchorApp.key, it) },
                             onHideApp = { viewModel.setAppHidden(anchorApp.key, true) },
@@ -491,9 +638,7 @@ class MainActivity : ComponentActivity() {
                             activity = this@MainActivity,
                             widgetRepository = viewModel.widgetRepo,
                             currentWidgets = uiState.settings.widgetItems,
-                            onPickSystemWidget = { info, entry ->
-                                beginAddWidgetSequence(info, entry)
-                            },
+                            onPickSystemWidget = { info, entry -> beginAddWidgetSequence(info, entry) },
                             onAddBuiltInWidget = { viewModel.addBuiltInWidget(it) },
                             onDismiss = { showWidgetPicker = false }
                         )
@@ -529,7 +674,7 @@ class MainActivity : ComponentActivity() {
         currentTimeState.value = LocalDateTime.now()
         batteryState.value = DeviceSystemHelper.getBatteryState(this)
         wallpaperContrastState.value = DeviceSystemHelper.getWallpaperContrast(this)
-        viewModel.refreshHeaderEvent()
+        viewModel.refreshHeaderTelemetry()
         pruneDeadWidgetsSafely()
     }
 
@@ -549,14 +694,6 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    /**
-     * Full, reliable Android AppWidget adding sequence:
-     * 1) allocateAppWidgetId()
-     * 2) bindAppWidgetIdIfAllowed(id, profile, provider, options)
-     * 3) If false -> ACTION_APPWIDGET_BIND with ID, PROVIDER, PROFILE, OPTIONS
-     * 4) After bind -> if info.configure != null, startAppWidgetConfigureActivityForResult(...)
-     * 5) On cancel/failure -> immediately deleteAppWidgetId(id) so zero IDs leak
-     */
     private fun beginAddWidgetSequence(info: AppWidgetProviderInfo, entry: WidgetPickerEntry) {
         val screenWidthDp = (resources.displayMetrics.widthPixels / resources.displayMetrics.density).toInt()
         val widthDp = (screenWidthDp - 36).coerceAtLeast(160)
@@ -572,14 +709,13 @@ class MainActivity : ComponentActivity() {
         pendingWidgetLabel = entry.widgetLabel
         pendingWidgetWidthDp = widthDp
         pendingWidgetHeightDp = heightDp
+        pendingWidgetSpan = entry.gridCols.coerceIn(1, viewModel.uiState.value.settings.widgetsPanel.gridColumns)
 
         val options = buildAppWidgetOptionsBundle(widthDp, heightDp)
-
         val bound = runCatching {
             appWidgetManager.bindAppWidgetIdIfAllowed(widgetId, info.profile, info.provider, options)
         }.getOrElse {
-            runCatching { appWidgetManager.bindAppWidgetIdIfAllowed(widgetId, info.provider, options) }
-                .getOrDefault(false)
+            runCatching { appWidgetManager.bindAppWidgetIdIfAllowed(widgetId, info.provider, options) }.getOrDefault(false)
         }
 
         if (bound) {
@@ -587,16 +723,13 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        // Launch system permission bind dialog with profile + size options
         val bindIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).apply {
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, info.profile)
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_OPTIONS, options)
         }
-        runCatching {
-            bindWidgetLauncher.launch(bindIntent)
-        }.onFailure {
+        runCatching { bindWidgetLauncher.launch(bindIntent) }.onFailure {
             Toast.makeText(this, "Could not bind ${entry.widgetLabel}", Toast.LENGTH_SHORT).show()
             cleanupPendingWidget(widgetId)
         }
@@ -608,18 +741,11 @@ class MainActivity : ComponentActivity() {
 
         if (info.configure != null) {
             val startedViaHost = runCatching {
-                appWidgetHost.startAppWidgetConfigureActivityForResult(
-                    this,
-                    widgetId,
-                    0,
-                    REQUEST_CONFIGURE_WIDGET,
-                    options
-                )
+                appWidgetHost.startAppWidgetConfigureActivityForResult(this, widgetId, 0, REQUEST_CONFIGURE_WIDGET, options)
                 true
             }.getOrDefault(false)
             if (startedViaHost) return
 
-            // Fallback to explicit ACTION_APPWIDGET_CONFIGURE intent if host helper throws
             val configIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).apply {
                 component = info.configure
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
@@ -649,7 +775,8 @@ class MainActivity : ComponentActivity() {
         viewModel.addAppWidget(
             appWidgetId = widgetId,
             label = label,
-            suggestedHeightDp = pendingWidgetHeightDp
+            suggestedHeightDp = pendingWidgetHeightDp,
+            suggestedSpan = pendingWidgetSpan
         )
         clearPendingWidgetRefs()
     }
@@ -658,13 +785,7 @@ class MainActivity : ComponentActivity() {
         val info = runCatching { appWidgetManager.getAppWidgetInfo(appWidgetId) }.getOrNull() ?: return
         if (info.configure == null) return
         val started = runCatching {
-            appWidgetHost.startAppWidgetConfigureActivityForResult(
-                this,
-                appWidgetId,
-                0,
-                REQUEST_RECONFIGURE_WIDGET,
-                null
-            )
+            appWidgetHost.startAppWidgetConfigureActivityForResult(this, appWidgetId, 0, REQUEST_RECONFIGURE_WIDGET, null)
             true
         }.getOrDefault(false)
         if (!started) {
@@ -687,12 +808,8 @@ class MainActivity : ComponentActivity() {
 
     private fun pruneDeadWidgetsSafely() {
         viewModel.pruneDeadWidgets(
-            isValidAppWidgetId = { id ->
-                runCatching { appWidgetManager.getAppWidgetInfo(id) != null }.getOrDefault(false)
-            },
-            onDeleteAppWidgetId = { id ->
-                runCatching { appWidgetHost.deleteAppWidgetId(id) }
-            }
+            isValidAppWidgetId = { id -> runCatching { appWidgetManager.getAppWidgetInfo(id) != null }.getOrDefault(false) },
+            onDeleteAppWidgetId = { id -> runCatching { appWidgetHost.deleteAppWidgetId(id) } }
         )
     }
 

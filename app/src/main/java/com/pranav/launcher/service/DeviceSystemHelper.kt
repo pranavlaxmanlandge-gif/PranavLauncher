@@ -2,7 +2,6 @@ package com.pranav.launcher.service
 
 import android.annotation.SuppressLint
 import android.app.WallpaperManager
-import android.app.admin.DevicePolicyManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
@@ -10,9 +9,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
+import android.provider.MediaStore
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -21,6 +23,9 @@ import com.pranav.launcher.data.BatteryState
 import com.pranav.launcher.data.WallpaperContrastState
 
 object DeviceSystemHelper {
+
+    @Volatile
+    private var flashlightOn: Boolean = false
 
     fun tickScrubber(view: View) {
         val flag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
@@ -92,75 +97,66 @@ object DeviceSystemHelper {
         return resolveInfo?.activityInfo?.packageName == context.packageName
     }
 
-    fun isNotificationListenerEnabled(context: Context): Boolean {
-        val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
-            ?: return false
-        val target = ComponentName(context, PranavNotificationListenerService::class.java).flattenToString()
-        val shortTarget = ComponentName(context, PranavNotificationListenerService::class.java).flattenToShortString()
-        return flat.split(':').any { it.equals(target, ignoreCase = true) || it.equals(shortTarget, ignoreCase = true) }
-    }
-
-    fun isAccessibilityServiceEnabled(context: Context): Boolean {
-        if (PranavAccessibilityService.isRunning) return true
-        val flat = Settings.Secure.getString(
-            context.contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
-        val target = ComponentName(context, PranavAccessibilityService::class.java).flattenToString()
-        val shortTarget = ComponentName(context, PranavAccessibilityService::class.java).flattenToShortString()
-        return flat.split(':').any { it.equals(target, ignoreCase = true) || it.equals(shortTarget, ignoreCase = true) }
-    }
-
-    fun isDeviceAdminEnabled(context: Context): Boolean {
-        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
-            ?: return false
-        val component = ComponentName(context, PranavDeviceAdminReceiver::class.java)
-        return runCatching { dpm.isAdminActive(component) }.getOrDefault(false)
-    }
-
-    fun requestDeviceAdmin(context: Context) {
-        val component = ComponentName(context, PranavDeviceAdminReceiver::class.java)
-        val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
-            putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, component)
-            putExtra(
-                DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                "Optional fallback to lock the screen on double-tap when Screen Lock accessibility is off."
-            )
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        runCatching { context.startActivity(intent) }
-    }
-
     @SuppressLint("WrongConstant")
     fun expandNotificationShade(context: Context): Boolean {
-        val reflected = runCatching {
+        return runCatching {
             val statusBarService = context.getSystemService("statusbar") ?: return@runCatching false
             val cls = Class.forName("android.app.StatusBarManager")
             val method = cls.getMethod("expandNotificationsPanel")
             method.invoke(statusBarService)
             true
         }.getOrDefault(false)
-        if (reflected) return true
-        return PranavAccessibilityService.expandNotifications()
     }
 
-    fun lockScreenOrNotify(context: Context, allowDeviceAdminFallback: Boolean) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && PranavAccessibilityService.lockScreen()) {
-            return
+    /** Toggles device torch via CameraManager — requires NO CAMERA permission on Android 6+. */
+    fun toggleFlashlight(context: Context) {
+        val cm = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
+        runCatching {
+            val cameraId = cm.cameraIdList.firstOrNull { id ->
+                val chars = cm.getCameraCharacteristics(id)
+                chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
+                    chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+            } ?: cm.cameraIdList.firstOrNull { id ->
+                cm.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            }
+            if (cameraId == null) {
+                Toast.makeText(context, "Flashlight unavailable", Toast.LENGTH_SHORT).show()
+                return
+            }
+            val next = !flashlightOn
+            cm.setTorchMode(cameraId, next)
+            flashlightOn = next
+            Toast.makeText(context, if (next) "Flashlight ON" else "Flashlight OFF", Toast.LENGTH_SHORT).show()
+        }.onFailure {
+            Toast.makeText(context, "Unable to toggle flashlight", Toast.LENGTH_SHORT).show()
         }
-        if (allowDeviceAdminFallback && isDeviceAdminEnabled(context)) {
-            val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
-            val locked = runCatching { dpm?.lockNow(); true }.getOrDefault(false)
-            if (locked) return
-        }
-        Toast.makeText(
-            context,
-            "Enable Screen Lock in Settings → Setup & Smoothness",
-            Toast.LENGTH_SHORT
-        ).show()
     }
 
-    /** Launches the user's browser for web search — requires ZERO INTERNET permission in Pranav Launcher. */
+    fun openCamera(context: Context) {
+        val candidates = listOf(
+            Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),
+            Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+        )
+        launchFirstAvailable(context, candidates)
+    }
+
+    fun openDialer(context: Context) {
+        launchFirstAvailable(context, listOf(Intent(Intent.ACTION_DIAL)))
+    }
+
+    fun openCalculator(context: Context) {
+        val candidates = listOf(
+            Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALCULATOR),
+            Intent().setPackage("com.google.android.calculator"),
+            Intent().setPackage("com.android.calculator2"),
+            Intent().setPackage("com.vivo.calculator")
+        )
+        val launched = launchFirstAvailable(context, candidates)
+        if (!launched) {
+            Toast.makeText(context, "No Calculator app found", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     fun openWebSearch(context: Context, query: String) {
         val encoded = Uri.encode(query.trim())
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$encoded")).apply {
@@ -170,58 +166,78 @@ object DeviceSystemHelper {
     }
 
     fun openDefaultHomeSettings(context: Context) {
-        val candidates = listOf(
-            Intent(Settings.ACTION_HOME_SETTINGS),
-            Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
-            Intent(Settings.ACTION_SETTINGS)
+        launchFirstAvailable(
+            context,
+            listOf(
+                Intent(Settings.ACTION_HOME_SETTINGS),
+                Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
+                Intent(Settings.ACTION_SETTINGS)
+            )
         )
-        launchFirstAvailable(context, candidates)
     }
 
-    /**
-     * Tries Vivo / iQOO OriginOS 6 / FuntouchOS autostart & background power screens first,
-     * falling back cleanly to standard Android battery optimization and app details.
-     */
+    fun openBatterySettings(context: Context) {
+        launchFirstAvailable(
+            context,
+            listOf(
+                Intent(Intent.ACTION_POWER_USAGE_SUMMARY),
+                Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS),
+                Intent(Settings.ACTION_SETTINGS)
+            )
+        )
+    }
+
     fun openBatteryOrAutostartSettings(context: Context) {
-        val candidates = listOf(
-            Intent().setComponent(
-                ComponentName(
-                    "com.vivo.permissionmanager",
-                    "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"
-                )
-            ),
-            Intent().setComponent(
-                ComponentName(
-                    "com.iqoo.secure",
-                    "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"
-                )
-            ),
-            Intent().setComponent(
-                ComponentName(
-                    "com.vivo.abe",
-                    "com.vivo.applicationbehaviorengine.ui.ExcessivePowerManagerActivity"
-                )
-            ),
-            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
-            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                data = Uri.fromParts("package", context.packageName, null)
-            }
+        launchFirstAvailable(
+            context,
+            listOf(
+                Intent().setComponent(
+                    ComponentName(
+                        "com.vivo.permissionmanager",
+                        "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"
+                    )
+                ),
+                Intent().setComponent(
+                    ComponentName(
+                        "com.iqoo.secure",
+                        "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"
+                    )
+                ),
+                Intent().setComponent(
+                    ComponentName(
+                        "com.vivo.abe",
+                        "com.vivo.applicationbehaviorengine.ui.ExcessivePowerManagerActivity"
+                    )
+                ),
+                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", context.packageName, null)
+                }
+            )
         )
-        launchFirstAvailable(context, candidates)
     }
 
-    fun openNotificationListenerSettings(context: Context) {
-        val candidates = listOf(
-            Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS),
-            Intent(Settings.ACTION_SETTINGS)
+    fun openUsageAccessSettings(context: Context) {
+        launchFirstAvailable(
+            context,
+            listOf(
+                Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS),
+                Intent(Settings.ACTION_SETTINGS)
+            )
         )
-        launchFirstAvailable(context, candidates)
     }
 
-    fun openAccessibilitySettings(context: Context) {
+    fun openDigitalWellbeingOrUsage(context: Context) {
         val candidates = listOf(
-            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
-            Intent(Settings.ACTION_SETTINGS)
+            Intent().setComponent(
+                ComponentName(
+                    "com.google.android.apps.wellbeing",
+                    "com.google.android.apps.wellbeing.settings.TopLevelSettingsActivity"
+                )
+            ),
+            Intent().setPackage("com.google.android.apps.wellbeing"),
+            Intent().setPackage("com.vivo.wellbeing"),
+            Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
         )
         launchFirstAvailable(context, candidates)
     }
@@ -247,14 +263,15 @@ object DeviceSystemHelper {
         Toast.makeText(context, "Copied: $text", Toast.LENGTH_SHORT).show()
     }
 
-    private fun launchFirstAvailable(context: Context, intents: List<Intent>) {
+    private fun launchFirstAvailable(context: Context, intents: List<Intent>): Boolean {
         for (intent in intents) {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val launched = runCatching {
                 context.startActivity(intent)
                 true
             }.getOrDefault(false)
-            if (launched) return
+            if (launched) return true
         }
+        return false
     }
 }

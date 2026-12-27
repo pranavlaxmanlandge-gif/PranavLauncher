@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -45,9 +46,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.pranav.launcher.ui.theme.LocalLauncherPalette
 
 /**
- * Safely hosts a real Android AppWidgetHostView using the Activity context (never Application context),
- * updates AppWidget size options (API 31+ SizeF list + legacy min/max dp bounds) on creation and resize,
- * and isolates inflation errors so one incompatible widget can never crash the panel.
+ * Safely hosts a real Android AppWidgetHostView using the Activity context,
+ * updates AppWidget size options (API 31+ SizeF + legacy min/max dp bounds) on creation & resize,
+ * respects corner radius and optional translucent card background, and isolates errors cleanly.
  */
 @Composable
 fun AppWidgetHostContainer(
@@ -57,6 +58,8 @@ fun AppWidgetHostContainer(
     appWidgetManager: AppWidgetManager,
     label: String,
     heightDp: Int,
+    cornerRadiusDp: Int = 22,
+    showCardBackground: Boolean = true,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -68,6 +71,15 @@ fun AppWidgetHostContainer(
     }
     var widthDp by remember(appWidgetId) { mutableStateOf(0) }
     var inflationError by remember(appWidgetId) { mutableStateOf<String?>(null) }
+    val shape = remember(cornerRadiusDp) { RoundedCornerShape(cornerRadiusDp.dp) }
+
+    val cardModifier = if (showCardBackground) {
+        Modifier
+            .background(palette.surface.copy(alpha = 0.88f))
+            .border(1.dp, palette.hairline, shape)
+    } else {
+        Modifier.background(Color.Transparent)
+    }
 
     Box(
         modifier = modifier
@@ -79,29 +91,24 @@ fun AppWidgetHostContainer(
                     widthDp = measured
                 }
             }
-            .clip(RoundedCornerShape(22.dp))
-            .background(palette.surface.copy(alpha = 0.90f))
-            .border(1.dp, palette.hairline, RoundedCornerShape(22.dp)),
+            .clip(shape)
+            .then(cardModifier),
         contentAlignment = Alignment.Center
     ) {
         if (widgetInfo == null || inflationError != null) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(16.dp),
+                    .background(palette.surface.copy(alpha = 0.9f))
+                    .padding(14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.ErrorOutline,
-                    contentDescription = null,
-                    tint = palette.danger,
-                    modifier = Modifier.size(22.dp)
-                )
+                Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = palette.danger, modifier = Modifier.size(22.dp))
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = inflationError ?: "${label.ifBlank { "Widget" }} could not be loaded",
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.labelMedium,
                     color = palette.textSecondary
                 )
                 Spacer(modifier = Modifier.height(8.dp))
@@ -115,26 +122,16 @@ fun AppWidgetHostContainer(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Delete,
-                        contentDescription = "Remove broken widget",
-                        tint = palette.danger,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "Remove",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = palette.danger
-                    )
+                    Icon(Icons.Rounded.Delete, contentDescription = "Remove", tint = palette.danger, modifier = Modifier.size(14.dp))
+                    Text("Remove", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = palette.danger)
                 }
             }
         } else {
             AndroidView(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(4.dp),
+                    .padding(if (showCardBackground) 4.dp else 0.dp),
                 factory = { _ ->
-                    // Always pass Activity context so third-party widgets with theme attrs/dialogs inflate cleanly.
                     val container = FrameLayout(activity).apply {
                         layoutParams = ViewGroup.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -151,14 +148,8 @@ fun AppWidgetHostContainer(
                         }
                         val initialWidthDp = (widthDp.takeIf { it > 0 }
                             ?: (activity.resources.displayMetrics.widthPixels / activity.resources.displayMetrics.density).toInt() - 40)
-                            .coerceAtLeast(120)
-                        applyWidgetSizeOptions(
-                            hostView = hostView,
-                            appWidgetManager = appWidgetManager,
-                            appWidgetId = appWidgetId,
-                            widthDp = initialWidthDp,
-                            heightDp = heightDp
-                        )
+                            .coerceAtLeast(96)
+                        applyWidgetSizeOptions(hostView, appWidgetManager, appWidgetId, initialWidthDp, heightDp)
                         container.addView(hostView)
                     }.onFailure { err ->
                         inflationError = "${label.ifBlank { "Widget" }} failed to render (${err.javaClass.simpleName})"
@@ -169,15 +160,9 @@ fun AppWidgetHostContainer(
                     val hostView = container.getChildAt(0) as? AppWidgetHostView ?: return@AndroidView
                     val resolvedWidthDp = (widthDp.takeIf { it > 0 }
                         ?: (activity.resources.displayMetrics.widthPixels / activity.resources.displayMetrics.density).toInt() - 40)
-                        .coerceAtLeast(120)
+                        .coerceAtLeast(96)
                     runCatching {
-                        applyWidgetSizeOptions(
-                            hostView = hostView,
-                            appWidgetManager = appWidgetManager,
-                            appWidgetId = appWidgetId,
-                            widthDp = resolvedWidthDp,
-                            heightDp = heightDp
-                        )
+                        applyWidgetSizeOptions(hostView, appWidgetManager, appWidgetId, resolvedWidthDp, heightDp)
                     }
                 }
             )
@@ -207,13 +192,10 @@ private fun applyWidgetSizeOptions(
     val h = heightDp.coerceAtLeast(60)
     val options = buildAppWidgetOptionsBundle(w, h)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        val sizes = listOf(SizeF(w.toFloat(), h.toFloat()))
-        hostView.updateAppWidgetSize(options, sizes)
+        hostView.updateAppWidgetSize(options, listOf(SizeF(w.toFloat(), h.toFloat())))
     } else {
         @Suppress("DEPRECATION")
         hostView.updateAppWidgetSize(options, w, h, w, h)
     }
-    runCatching {
-        appWidgetManager.updateAppWidgetOptions(appWidgetId, options)
-    }
+    runCatching { appWidgetManager.updateAppWidgetOptions(appWidgetId, options) }
 }

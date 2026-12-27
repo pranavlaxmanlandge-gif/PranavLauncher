@@ -16,12 +16,9 @@
 }
 -keep @kotlinx.serialization.Serializable class com.pranav.launcher.** { *; }
 
-# Keep AndroidManifest entry points (Activity, Services, Receivers)
+# Keep AndroidManifest entry points
 -keep class com.pranav.launcher.PranavLauncherApp { *; }
 -keep class com.pranav.launcher.MainActivity { *; }
--keep class com.pranav.launcher.service.PranavNotificationListenerService { *; }
--keep class com.pranav.launcher.service.PranavAccessibilityService { *; }
--keep class com.pranav.launcher.service.PranavDeviceAdminReceiver { *; }
 -keep class com.pranav.launcher.service.PackageChangeReceiver { *; }
 
 # Preserve reflection target used for expanding notification shade safely

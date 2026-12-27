@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.net.Uri
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.pranav.launcher.data.AppEntry
@@ -12,22 +13,26 @@ import com.pranav.launcher.data.AppShortcutItem
 import com.pranav.launcher.data.BackupManager
 import com.pranav.launcher.data.BuiltInWidgetType
 import com.pranav.launcher.data.Calculator
-import com.pranav.launcher.data.CalendarHelper
-import com.pranav.launcher.data.HeaderEventInfo
+import com.pranav.launcher.data.CustomIconStorageHelper
+import com.pranav.launcher.data.HeaderCustomization
 import com.pranav.launcher.data.IconPackInfo
 import com.pranav.launcher.data.IconPackManager
+import com.pranav.launcher.data.IconShapeStyle
 import com.pranav.launcher.data.IconStyle
 import com.pranav.launcher.data.LauncherSettings
 import com.pranav.launcher.data.LauncherThemeMode
-import com.pranav.launcher.data.MediaPlaybackState
-import com.pranav.launcher.data.NotificationPreview
+import com.pranav.launcher.data.MAX_FAVORITES
+import com.pranav.launcher.data.NextAlarmInfo
 import com.pranav.launcher.data.PreferencesRepository
+import com.pranav.launcher.data.ScreenTimeHelper
+import com.pranav.launcher.data.ScreenTimeState
 import com.pranav.launcher.data.SearchResults
 import com.pranav.launcher.data.ShortcutRepository
+import com.pranav.launcher.data.SwipeLeftAction
+import com.pranav.launcher.data.WallpaperStorageHelper
 import com.pranav.launcher.data.WidgetItemKind
 import com.pranav.launcher.data.WidgetStackItem
-import com.pranav.launcher.service.MediaControllerMonitor
-import com.pranav.launcher.service.PranavNotificationListenerService
+import com.pranav.launcher.data.WidgetsPanelSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -53,9 +58,8 @@ data class LauncherUiState(
     val groupedByLetter: List<Pair<Char, List<AppEntry>>> = emptyList(),
     val availableLetters: List<Char> = emptyList(),
     val appsByKey: Map<String, AppEntry> = emptyMap(),
-    val notifications: Map<String, NotificationPreview> = emptyMap(),
-    val headerEvent: HeaderEventInfo? = null,
-    val mediaPlayback: MediaPlaybackState = MediaPlaybackState(),
+    val nextAlarm: NextAlarmInfo? = null,
+    val screenTime: ScreenTimeState = ScreenTimeState(),
     val isLoadingApps: Boolean = true
 )
 
@@ -70,13 +74,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private val _rawInstalledApps = MutableStateFlow<List<AppEntry>>(emptyList())
     private val _isLoading = MutableStateFlow(true)
-    private val _headerEvent = MutableStateFlow<HeaderEventInfo?>(null)
+    private val _nextAlarm = MutableStateFlow<NextAlarmInfo?>(null)
+    private val _screenTime = MutableStateFlow(ScreenTimeState())
     private val _allShortcuts = MutableStateFlow<List<AppShortcutItem>>(emptyList())
     private val _installedIconPacks = MutableStateFlow<List<IconPackInfo>>(emptyList())
     private val _searchQuery = MutableStateFlow("")
+    private val _customWallpaperBitmap = MutableStateFlow<ImageBitmap?>(null)
+    private val _iconCacheVersion = MutableStateFlow(0)
 
     val installedIconPacks: StateFlow<List<IconPackInfo>> = _installedIconPacks.asStateFlow()
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+    val customWallpaperBitmap: StateFlow<ImageBitmap?> = _customWallpaperBitmap.asStateFlow()
+    val iconCacheVersion: StateFlow<Int> = _iconCacheVersion.asStateFlow()
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages = _messages.asSharedFlow()
@@ -86,22 +95,29 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val uiState: StateFlow<LauncherUiState> = combine(
         prefsRepo.settingsFlow,
         _rawInstalledApps,
-        PranavNotificationListenerService.previews,
-        _headerEvent,
-        MediaControllerMonitor.playbackState
-    ) { settings, rawApps, notifications, headerEvent, media ->
+        _nextAlarm,
+        _screenTime
+    ) { settings, rawApps, alarm, screenTime ->
         val renamedApps = rawApps.map { entry ->
-            val custom = settings.customNames[entry.key]
-            if (custom != entry.customLabel) entry.copy(customLabel = custom) else entry
+            val customName = settings.customNames[entry.key]
+            val customIcon = settings.customIconPaths[entry.key] ?: settings.customIconPaths[entry.packageName]
+            if (customName != entry.customLabel || customIcon != entry.customIconPath) {
+                entry.copy(customLabel = customName, customIconPath = customIcon)
+            } else {
+                entry
+            }
         }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.displayName })
 
         val byKey = renamedApps.associateBy { it.key }
         val hidden = renamedApps.filter { it.key in settings.hiddenApps }
         val visible = renamedApps.filter { it.key !in settings.hiddenApps }
-        val favorites = settings.favorites.mapNotNull { key ->
-            val entry = byKey[key]
-            if (entry != null && entry.key !in settings.hiddenApps) entry else null
-        }
+        val favorites = settings.favorites
+            .distinct()
+            .mapNotNull { key ->
+                val entry = byKey[key]
+                if (entry != null && entry.key !in settings.hiddenApps) entry else null
+            }
+            .take(MAX_FAVORITES)
 
         val groupedMap = linkedMapOf<Char, MutableList<AppEntry>>()
         for (entry in visible) {
@@ -111,10 +127,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             .sortedWith(compareBy({ if (it.key == '#') 1 else 0 }, { it.key }))
             .map { it.key to it.value.toList() }
 
-        val letters = buildList {
-            add('★')
-            orderedSections.forEach { add(it.first) }
-        }
+        val letters = orderedSections.map { it.first }
 
         LauncherUiState(
             settings = settings,
@@ -125,9 +138,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             groupedByLetter = orderedSections,
             availableLetters = letters,
             appsByKey = byKey,
-            notifications = if (settings.showNotifications) notifications else emptyMap(),
-            headerEvent = if (settings.showNextEvent) headerEvent else null,
-            mediaPlayback = if (settings.showMediaWidget) media else MediaPlaybackState(isPlaying = false),
+            nextAlarm = if (settings.header.showAlarm) alarm else null,
+            screenTime = screenTime,
             isLoadingApps = _isLoading.value
         )
     }
@@ -138,7 +150,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             initialValue = LauncherUiState()
         )
 
-    /** Universal fuzzy search executed completely off the main thread on Dispatchers.Default. */
+    /** Off-thread fuzzy search matching apps, hidden apps, pop-up folders, app shortcuts, and calculator. */
     val searchResults: StateFlow<SearchResults> = combine(
         _searchQuery,
         uiState,
@@ -152,7 +164,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 calcResult = null,
                 apps = state.visibleApps,
                 hiddenApps = emptyList(),
-                folders = state.favoriteApps.filter { state.settings.popupFolders[it.key]?.isNotEmpty() == true },
+                folders = emptyList(),
                 shortcuts = emptyList()
             )
         }
@@ -160,7 +172,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val ql = q.lowercase()
         val matchedVisible = state.visibleApps
             .mapNotNull { entry ->
-                val s = maxOf(fuzzyMatchScore(entry, ql, useRaw = false), fuzzyMatchScore(entry, ql, useRaw = true) - 1)
+                val s = maxOf(fuzzyMatchScore(entry, ql, false), fuzzyMatchScore(entry, ql, true) - 1)
                 if (s > 0) entry to s else null
             }
             .sortedWith(compareByDescending<Pair<AppEntry, Int>> { it.second }.thenBy { it.first.normalizedDisplay })
@@ -168,7 +180,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
         val matchedHidden = state.hiddenAppsList
             .mapNotNull { entry ->
-                val s = maxOf(fuzzyMatchScore(entry, ql, useRaw = false), fuzzyMatchScore(entry, ql, useRaw = true) - 1)
+                val s = maxOf(fuzzyMatchScore(entry, ql, false), fuzzyMatchScore(entry, ql, true) - 1)
                 if (s > 0) entry to s else null
             }
             .sortedWith(compareByDescending<Pair<AppEntry, Int>> { it.second }.thenBy { it.first.normalizedDisplay })
@@ -179,7 +191,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             .mapNotNull { key -> state.appsByKey[key] }
             .filter { it.key !in state.settings.hiddenApps }
             .mapNotNull { entry ->
-                val s = fuzzyMatchScore(entry, ql, useRaw = false)
+                val s = fuzzyMatchScore(entry, ql, false)
                 if (s > 0) entry to s else null
             }
             .sortedByDescending { it.second }
@@ -220,7 +232,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     init {
         refreshApps(debounceMs = 0L)
         refreshIconPacks()
-        refreshHeaderEvent()
+        refreshHeaderTelemetry()
+        reloadCustomWallpaper()
     }
 
     fun updateSearchQuery(query: String) {
@@ -240,29 +253,37 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 shortcutRepo.clearCache()
             }
             val currentSettings = uiState.value.settings
-            val apps = appRepo.loadInstalledApps(currentSettings.customNames)
+            val apps = appRepo.loadInstalledApps(
+                customNames = currentSettings.customNames,
+                customIconPaths = currentSettings.customIconPaths
+            )
             _rawInstalledApps.value = apps
             _isLoading.value = false
 
-            // Seed helpful default favorites once on first launch
             prefsRepo.update { settings ->
                 if (!settings.hasSeededFavorites && settings.favorites.isEmpty() && apps.isNotEmpty()) {
                     settings.copy(
                         favorites = appRepo.pickDefaultFavorites(apps),
                         hasSeededFavorites = true
                     )
+                } else if (settings.favorites.size > MAX_FAVORITES) {
+                    settings.copy(favorites = settings.favorites.distinct().take(MAX_FAVORITES))
                 } else {
                     settings
                 }
             }
 
-            // Pre-warm favorite + first screen icons off the main thread for instant 120Hz scrolling
-            val iconPx = (42f * app.resources.displayMetrics.density).toInt().coerceIn(64, 168)
+            val iconPx = (currentSettings.iconSizeDp * app.resources.displayMetrics.density).toInt().coerceIn(64, 192)
             val warmup = (apps.filter { it.key in currentSettings.favorites } + apps.take(18)).distinctBy { it.key }
             launch(Dispatchers.IO) {
-                appRepo.prewarmIcons(warmup, currentSettings.selectedIconPackPackage, iconPx)
+                appRepo.prewarmIcons(
+                    apps = warmup,
+                    iconPackPackage = currentSettings.selectedIconPackPackage,
+                    customPackDrawables = currentSettings.customIconPackDrawables,
+                    targetSizePx = iconPx,
+                    cacheVersion = _iconCacheVersion.value
+                )
             }
-            // Refresh cached shortcuts & icon packs in background
             launch(Dispatchers.IO) {
                 _allShortcuts.value = shortcutRepo.getAllShortcutsForSearch(apps)
             }
@@ -276,68 +297,65 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun refreshHeaderEvent() {
+    fun refreshHeaderTelemetry() {
         viewModelScope.launch {
-            val use24h = uiState.value.settings.use24HourClock
-            _headerEvent.value = CalendarHelper.loadNextHeaderEvent(app, use24h)
+            val use24h = uiState.value.settings.header.use24HourClock
+            _nextAlarm.value = ScreenTimeHelper.loadNextAlarm(app, use24h)
+            _screenTime.value = ScreenTimeHelper.loadTodayScreenTime(app)
         }
     }
 
-    suspend fun loadShortcutsForApp(entry: AppEntry): List<AppShortcutItem> =
-        shortcutRepo.getShortcutsForPackage(entry.packageName, entry.displayName, limit = 5)
+    fun reloadCustomWallpaper() {
+        viewModelScope.launch {
+            _customWallpaperBitmap.value = WallpaperStorageHelper.loadCustomWallpaperBitmap(app)
+        }
+    }
 
     fun launchShortcut(shortcut: AppShortcutItem) {
-        val ok = shortcutRepo.startShortcut(shortcut)
-        if (!ok) {
+        if (!shortcutRepo.startShortcut(shortcut)) {
             _messages.tryEmit("Could not open shortcut")
         }
     }
 
     fun launchApp(entry: AppEntry) {
-        val ok = appRepo.launchApp(entry)
-        if (!ok) {
+        if (!appRepo.launchApp(entry)) {
             _messages.tryEmit("Unable to launch ${entry.displayName}")
         }
-    }
-
-    fun openNotification(preview: NotificationPreview, fallbackApp: AppEntry?) {
-        val opened = PranavNotificationListenerService.openNotification(preview)
-        if (!opened && fallbackApp != null) {
-            launchApp(fallbackApp)
-        }
-    }
-
-    fun dismissNotification(notificationKey: String) {
-        PranavNotificationListenerService.dismissNotification(notificationKey)
     }
 
     fun openAppInfo(packageName: String) = appRepo.openAppInfo(packageName)
     fun uninstallApp(packageName: String) = appRepo.uninstallApp(packageName)
 
-    // --- Favorites ---
+    // --- Favorites (strict max 8) ---
     fun toggleFavorite(appKey: String) {
         viewModelScope.launch {
             prefsRepo.update { s ->
-                val list = s.favorites.toMutableList()
+                val list = s.favorites.distinct().toMutableList()
                 if (appKey in list) {
                     list.remove(appKey)
                     _messages.tryEmit("Removed from favorites")
+                    s.copy(favorites = list)
                 } else {
-                    list.add(appKey)
-                    _messages.tryEmit("Added to favorites")
+                    if (list.size >= MAX_FAVORITES) {
+                        _messages.tryEmit("Maximum 8 favorites reached")
+                        s
+                    } else {
+                        list.add(appKey)
+                        _messages.tryEmit("Added to favorites (${list.size}/$MAX_FAVORITES)")
+                        s.copy(favorites = list)
+                    }
                 }
-                s.copy(favorites = list)
             }
         }
     }
 
     fun reorderFavorites(newOrderKeys: List<String>) {
         viewModelScope.launch {
-            prefsRepo.update { it.copy(favorites = newOrderKeys) }
+            prefsRepo.update { it.copy(favorites = newOrderKeys.distinct().take(MAX_FAVORITES)) }
         }
     }
 
-    // --- Rename & Hide ---
+    // --- Rename, Custom Icons & Hide ---
     fun renameApp(appKey: String, newName: String) {
         val trimmed = newName.trim()
         viewModelScope.launch {
@@ -355,6 +373,64 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun setCustomAppIconFromUri(appEntry: AppEntry, uri: Uri) {
+        viewModelScope.launch {
+            val result = CustomIconStorageHelper.saveCustomIcon(app, appEntry.packageName, uri)
+            result.onSuccess { path ->
+                prefsRepo.update { s ->
+                    val paths = s.customIconPaths.toMutableMap()
+                    val packDrawables = s.customIconPackDrawables.toMutableMap()
+                    paths[appEntry.key] = path
+                    packDrawables.remove(appEntry.key)
+                    s.copy(customIconPaths = paths, customIconPackDrawables = packDrawables)
+                }
+                invalidateIconCacheFor(appEntry.packageName)
+                _messages.tryEmit("Custom icon saved for ${appEntry.displayName}")
+            }.onFailure { err ->
+                _messages.tryEmit("Icon failed: ${err.localizedMessage ?: "unknown error"}")
+            }
+        }
+    }
+
+    fun setCustomAppIconFromPack(appEntry: AppEntry, drawableName: String) {
+        viewModelScope.launch {
+            val oldPath = uiState.value.settings.customIconPaths[appEntry.key]
+            CustomIconStorageHelper.deleteCustomIcon(oldPath)
+            prefsRepo.update { s ->
+                val paths = s.customIconPaths.toMutableMap()
+                val packDrawables = s.customIconPackDrawables.toMutableMap()
+                paths.remove(appEntry.key)
+                packDrawables[appEntry.key] = drawableName
+                s.copy(customIconPaths = paths, customIconPackDrawables = packDrawables)
+            }
+            invalidateIconCacheFor(appEntry.packageName)
+            _messages.tryEmit("Updated icon for ${appEntry.displayName}")
+        }
+    }
+
+    fun resetCustomAppIcon(appEntry: AppEntry) {
+        viewModelScope.launch {
+            val oldPath = uiState.value.settings.customIconPaths[appEntry.key]
+                ?: uiState.value.settings.customIconPaths[appEntry.packageName]
+            CustomIconStorageHelper.deleteCustomIcon(oldPath)
+            prefsRepo.update { s ->
+                val paths = s.customIconPaths.toMutableMap()
+                val packDrawables = s.customIconPackDrawables.toMutableMap()
+                paths.remove(appEntry.key)
+                paths.remove(appEntry.packageName)
+                packDrawables.remove(appEntry.key)
+                s.copy(customIconPaths = paths, customIconPackDrawables = packDrawables)
+            }
+            invalidateIconCacheFor(appEntry.packageName)
+            _messages.tryEmit("Reset icon for ${appEntry.displayName}")
+        }
+    }
+
+    private fun invalidateIconCacheFor(packageName: String) {
+        appRepo.clearIconCacheForPackage(packageName)
+        _iconCacheVersion.value += 1
+    }
+
     fun setAppHidden(appKey: String, hidden: Boolean) {
         viewModelScope.launch {
             prefsRepo.update { s ->
@@ -363,7 +439,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 if (hidden) {
                     updatedHidden.add(appKey)
                     updatedFavs.remove(appKey)
-                    _messages.tryEmit("App hidden (still searchable & in Settings)")
+                    _messages.tryEmit("App hidden (manage in Settings)")
                 } else {
                     updatedHidden.remove(appKey)
                     _messages.tryEmit("App restored")
@@ -404,12 +480,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         prefsRepo.update { it.copy(tapCount = 0) }
     }
 
-    // --- Widget Stack Management ---
+    // --- Widget Panel Management ---
+    fun updateWidgetsPanel(transform: (WidgetsPanelSettings) -> WidgetsPanelSettings) = viewModelScope.launch {
+        prefsRepo.update { s -> s.copy(widgetsPanel = transform(s.widgetsPanel)) }
+    }
+
     fun addBuiltInWidget(type: BuiltInWidgetType) = viewModelScope.launch {
         prefsRepo.update { s ->
             val exists = s.widgetItems.any { it.kind == WidgetItemKind.BUILT_IN && it.builtInType == type }
             if (exists) {
-                _messages.tryEmit("${type.displayName} is already in the stack")
+                _messages.tryEmit("${type.displayName} is already in the panel")
                 s
             } else {
                 val item = WidgetStackItem(
@@ -417,7 +497,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     kind = WidgetItemKind.BUILT_IN,
                     builtInType = type,
                     label = type.displayName,
-                    heightDp = if (type == BuiltInWidgetType.QUICK_NOTE) 136 else 128
+                    heightDp = if (type == BuiltInWidgetType.QUICK_NOTE) 136 else 128,
+                    columnSpan = if (type == BuiltInWidgetType.CLOCK_DATE) s.widgetsPanel.gridColumns else 1
                 )
                 _messages.tryEmit("Added ${type.displayName}")
                 s.copy(widgetItems = s.widgetItems + item)
@@ -425,20 +506,22 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun addAppWidget(appWidgetId: Int, label: String, suggestedHeightDp: Int) = viewModelScope.launch {
-        prefsRepo.update { s ->
-            if (s.widgetItems.any { it.appWidgetId == appWidgetId }) return@update s
-            val item = WidgetStackItem(
-                id = "appwidget_$appWidgetId",
-                kind = WidgetItemKind.APP_WIDGET,
-                appWidgetId = appWidgetId,
-                label = label.ifBlank { "Widget" },
-                heightDp = suggestedHeightDp.coerceIn(96, 360)
-            )
-            _messages.tryEmit("Added widget: ${item.label}")
-            s.copy(widgetItems = s.widgetItems + item)
+    fun addAppWidget(appWidgetId: Int, label: String, suggestedHeightDp: Int, suggestedSpan: Int = 2) =
+        viewModelScope.launch {
+            prefsRepo.update { s ->
+                if (s.widgetItems.any { it.appWidgetId == appWidgetId }) return@update s
+                val item = WidgetStackItem(
+                    id = "appwidget_$appWidgetId",
+                    kind = WidgetItemKind.APP_WIDGET,
+                    appWidgetId = appWidgetId,
+                    label = label.ifBlank { "Widget" },
+                    heightDp = suggestedHeightDp.coerceIn(80, 440),
+                    columnSpan = suggestedSpan.coerceIn(1, s.widgetsPanel.gridColumns)
+                )
+                _messages.tryEmit("Added widget: ${item.label}")
+                s.copy(widgetItems = s.widgetItems + item)
+            }
         }
-    }
 
     fun removeWidgetItem(itemId: String, onDeleteAppWidgetId: (Int) -> Unit) = viewModelScope.launch {
         prefsRepo.update { s ->
@@ -451,13 +534,20 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun resizeWidgetItem(itemId: String, heightDp: Int) = viewModelScope.launch {
-        val clamped = heightDp.coerceIn(80, 420)
+        val clamped = heightDp.coerceIn(80, 440)
         prefsRepo.update { s ->
             s.copy(widgetItems = s.widgetItems.map { if (it.id == itemId) it.copy(heightDp = clamped) else it })
         }
     }
 
-    /** Validates every saved APP_WIDGET id with AppWidgetManager and prunes dead/uninstalled widgets cleanly. */
+    fun setWidgetColumnSpan(itemId: String, span: Int) = viewModelScope.launch {
+        prefsRepo.update { s ->
+            val maxSpan = s.widgetsPanel.gridColumns.coerceIn(1, 4)
+            val clamped = span.coerceIn(1, maxSpan)
+            s.copy(widgetItems = s.widgetItems.map { if (it.id == itemId) it.copy(columnSpan = clamped) else it })
+        }
+    }
+
     fun pruneDeadWidgets(
         isValidAppWidgetId: (Int) -> Boolean,
         onDeleteAppWidgetId: (Int) -> Unit
@@ -494,7 +584,69 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    // --- Settings ---
+    // --- Header Customization ---
+    fun updateHeader(transform: (HeaderCustomization) -> HeaderCustomization) = viewModelScope.launch {
+        prefsRepo.update { s -> s.copy(header = transform(s.header)) }
+        refreshHeaderTelemetry()
+    }
+
+    // --- Wallpaper ---
+    fun applyLauncherWallpaperFromUri(uri: Uri) = viewModelScope.launch {
+        WallpaperStorageHelper.saveLauncherWallpaper(app, uri)
+            .onSuccess { version ->
+                _customWallpaperBitmap.value = WallpaperStorageHelper.loadCustomWallpaperBitmap(app)
+                prefsRepo.update {
+                    it.copy(
+                        useCustomWallpaper = true,
+                        customWallpaperVersion = version,
+                        showWallpaperBehindHome = true
+                    )
+                }
+                _messages.tryEmit("Wallpaper applied inside Pranav Launcher")
+            }
+            .onFailure { err ->
+                _messages.tryEmit("Wallpaper failed: ${err.localizedMessage ?: "unknown error"}")
+            }
+    }
+
+    fun setSystemWallpaperFromUri(uri: Uri) = viewModelScope.launch {
+        WallpaperStorageHelper.setSystemHomeWallpaper(app, uri)
+            .onSuccess {
+                prefsRepo.update { it.copy(showWallpaperBehindHome = true) }
+                _messages.tryEmit("System home screen wallpaper updated")
+            }
+            .onFailure { err ->
+                _messages.tryEmit("Failed to set system wallpaper: ${err.localizedMessage ?: "error"}")
+            }
+    }
+
+    fun resetCustomWallpaper() = viewModelScope.launch {
+        WallpaperStorageHelper.clearCustomWallpaper(app)
+        _customWallpaperBitmap.value = null
+        prefsRepo.update {
+            it.copy(
+                useCustomWallpaper = false,
+                customWallpaperVersion = 0L,
+                wallpaperDimAlpha = 0.35f,
+                wallpaperBlurDp = 0f
+            )
+        }
+        _messages.tryEmit("Reset to system default wallpaper")
+    }
+
+    fun setWallpaperDimAlpha(alpha: Float) = viewModelScope.launch {
+        prefsRepo.update { it.copy(wallpaperDimAlpha = alpha.coerceIn(0f, 0.8f)) }
+    }
+
+    fun setWallpaperBlurDp(dp: Float) = viewModelScope.launch {
+        prefsRepo.update { it.copy(wallpaperBlurDp = dp.coerceIn(0f, 25f)) }
+    }
+
+    fun setShowWallpaperBehindHome(enabled: Boolean) = viewModelScope.launch {
+        prefsRepo.update { it.copy(showWallpaperBehindHome = enabled) }
+    }
+
+    // --- General Settings ---
     fun setThemeMode(mode: LauncherThemeMode) = viewModelScope.launch {
         prefsRepo.update { it.copy(themeMode = mode) }
     }
@@ -503,12 +655,23 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         prefsRepo.update { it.copy(iconStyle = style) }
     }
 
+    fun setIconShape(shape: IconShapeStyle) = viewModelScope.launch {
+        prefsRepo.update { it.copy(iconShape = shape) }
+    }
+
+    fun setIconSizeDp(dp: Int) = viewModelScope.launch {
+        prefsRepo.update { it.copy(iconSizeDp = dp.coerceIn(24, 56)) }
+    }
+
+    fun setShowFavoriteIcons(show: Boolean) = viewModelScope.launch {
+        prefsRepo.update { it.copy(showFavoriteIcons = show) }
+    }
+
     fun setSelectedIconPack(packageName: String?) = viewModelScope.launch {
         appRepo.clearAllIcons()
         iconPackManager.ensureLoaded(packageName)
         prefsRepo.update { it.copy(selectedIconPackPackage = packageName) }
-        val iconPx = (42f * app.resources.displayMetrics.density).toInt().coerceIn(64, 168)
-        appRepo.prewarmIcons(uiState.value.favoriteApps + uiState.value.visibleApps.take(18), packageName, iconPx)
+        _iconCacheVersion.value += 1
         _messages.tryEmit(if (packageName == null) "Using default system icons" else "Icon pack applied")
     }
 
@@ -528,50 +691,20 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         prefsRepo.update { it.copy(leftHandedMode = enabled) }
     }
 
-    fun setShowBattery(enabled: Boolean) = viewModelScope.launch {
-        prefsRepo.update { it.copy(showBattery = enabled) }
-    }
-
-    fun setShowNextEvent(enabled: Boolean) = viewModelScope.launch {
-        prefsRepo.update { it.copy(showNextEvent = enabled) }
-        if (enabled) refreshHeaderEvent()
-    }
-
-    fun setShowMediaWidget(enabled: Boolean) = viewModelScope.launch {
-        prefsRepo.update { it.copy(showMediaWidget = enabled) }
-    }
-
-    fun setShowNotifications(enabled: Boolean) = viewModelScope.launch {
-        prefsRepo.update { it.copy(showNotifications = enabled) }
-    }
-
-    fun setShowWallpaperBehindHome(enabled: Boolean) = viewModelScope.launch {
-        prefsRepo.update { it.copy(showWallpaperBehindHome = enabled) }
-    }
-
     fun setHapticsEnabled(enabled: Boolean) = viewModelScope.launch {
         prefsRepo.update { it.copy(hapticsEnabled = enabled) }
-    }
-
-    fun setUse24HourClock(enabled: Boolean) = viewModelScope.launch {
-        prefsRepo.update { it.copy(use24HourClock = enabled) }
-        refreshHeaderEvent()
-    }
-
-    fun setDoubleTapToLock(enabled: Boolean) = viewModelScope.launch {
-        prefsRepo.update { it.copy(doubleTapToLock = enabled) }
-    }
-
-    fun setSwipeDownForShade(enabled: Boolean) = viewModelScope.launch {
-        prefsRepo.update { it.copy(swipeDownForShade = enabled) }
     }
 
     fun setSwipeUpForSearch(enabled: Boolean) = viewModelScope.launch {
         prefsRepo.update { it.copy(swipeUpForSearch = enabled) }
     }
 
-    fun setUseDeviceAdminLockFallback(enabled: Boolean) = viewModelScope.launch {
-        prefsRepo.update { it.copy(useDeviceAdminLockFallback = enabled) }
+    fun setAutoLaunchSingleMatch(enabled: Boolean) = viewModelScope.launch {
+        prefsRepo.update { it.copy(autoLaunchSingleMatch = enabled) }
+    }
+
+    fun setSwipeLeftAction(action: SwipeLeftAction) = viewModelScope.launch {
+        prefsRepo.update { it.copy(swipeLeftAction = action) }
     }
 
     // --- Backup & Restore ---
@@ -594,7 +727,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val merged = BackupManager.mergeRestoredSettings(parsed.settings, uiState.value.settings)
         prefsRepo.replaceAll(merged)
         appRepo.clearAllIcons()
+        _iconCacheVersion.value += 1
         refreshApps(debounceMs = 0L)
+        refreshHeaderTelemetry()
         _messages.tryEmit("Backup restored (layout, names, folders & settings)")
     }
 

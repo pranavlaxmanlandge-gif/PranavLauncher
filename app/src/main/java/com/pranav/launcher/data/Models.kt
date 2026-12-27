@@ -1,10 +1,9 @@
 package com.pranav.launcher.data
 
-import android.app.PendingIntent
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.Stable
-import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.serialization.Serializable
+
+const val MAX_FAVORITES = 8
 
 @Serializable
 enum class LauncherThemeMode(val displayName: String, val subtitle: String) {
@@ -19,9 +18,112 @@ enum class LauncherThemeMode(val displayName: String, val subtitle: String) {
 enum class IconStyle(val displayName: String) {
     TEXT_ONLY("Text only"),
     MONOCHROME_DOT("Minimal monochrome dots"),
-    ROUNDED_ICON("Rounded app icons"),
+    ROUNDED_ICON("Color icons"),
     GRAYSCALE_ICON("Grayscale icons")
 }
+
+@Serializable
+enum class IconShapeStyle(val displayName: String) {
+    CIRCLE("Circle"),
+    ROUNDED_SQUARE("Rounded"),
+    SQUIRCLE("Squircle"),
+    TEARDROP("Teardrop")
+}
+
+@Serializable
+enum class HeaderAlignment(val displayName: String) {
+    LEFT("Left"),
+    CENTER("Center"),
+    RIGHT("Right")
+}
+
+@Serializable
+enum class HeaderFontWeight(val displayName: String) {
+    THIN("Thin"),
+    LIGHT("Light"),
+    NORMAL("Regular"),
+    MEDIUM("Medium"),
+    SEMIBOLD("SemiBold"),
+    BOLD("Bold")
+}
+
+@Serializable
+enum class DateFormatStyle(val displayName: String, val pattern: String) {
+    SHORT("Sun · 27 Dec", "EEE · d MMM"),
+    DAY_DATE("Sunday, 27 Dec", "EEEE, d MMM"),
+    FULL("Sunday, 27 Dec 2026", "EEEE, d MMMM yyyy"),
+    NUMERIC("27/12/2026", "dd/MM/yyyy")
+}
+
+@Serializable
+enum class BatteryStyle(val displayName: String) {
+    TEXT_ONLY("Text only"),
+    ICON_TEXT("Icon + %"),
+    BAR_TEXT("Bar + %")
+}
+
+@Immutable
+@Serializable
+data class HeaderCustomization(
+    val showClock: Boolean = true,
+    val showDate: Boolean = true,
+    val use24HourClock: Boolean = false,
+    val showSeconds: Boolean = false,
+    val alignment: HeaderAlignment = HeaderAlignment.LEFT,
+    val clockFontSizeSp: Int = 48,
+    val clockFontWeight: HeaderFontWeight = HeaderFontWeight.LIGHT,
+    val clockColorArgb: Long? = null,
+    val dateFormat: DateFormatStyle = DateFormatStyle.DAY_DATE,
+    val dateColorArgb: Long? = null,
+    val headerSpacingDp: Int = 4,
+    val showAlarm: Boolean = true,
+    val alarmFontSizeSp: Int = 12,
+    val alarmColorArgb: Long? = null,
+    val showBattery: Boolean = true,
+    val batteryStyle: BatteryStyle = BatteryStyle.ICON_TEXT,
+    val batteryFontSizeSp: Int = 12,
+    val batteryColorArgb: Long? = null,
+    val showScreenTime: Boolean = true,
+    val screenTimeFontSizeSp: Int = 12,
+    val screenTimeColorArgb: Long? = null
+)
+
+@Serializable
+enum class WidgetLayoutMode(val displayName: String) {
+    VERTICAL_STACK("Vertical stack"),
+    MULTI_COLUMN_GRID("Grid")
+}
+
+@Immutable
+@Serializable
+data class WidgetsPanelSettings(
+    val layoutMode: WidgetLayoutMode = WidgetLayoutMode.VERTICAL_STACK,
+    val gridColumns: Int = 2,
+    val panelPaddingDp: Int = 16,
+    val widgetGapDp: Int = 12,
+    val cornerRadiusDp: Int = 22,
+    val showCardBackground: Boolean = true
+)
+
+@Serializable
+enum class SwipeLeftActionType(val displayName: String) {
+    NONE("None"),
+    APP("Open App"),
+    CAMERA("Open Camera"),
+    DIALER("Open Phone / Dialer"),
+    FLASHLIGHT("Toggle Flashlight"),
+    CALCULATOR("Open Calculator"),
+    SEARCH("Open Search"),
+    NOTIFICATION_SHADE("Expand Notification Shade"),
+    SETTINGS("Open Launcher Settings")
+}
+
+@Immutable
+@Serializable
+data class SwipeLeftAction(
+    val type: SwipeLeftActionType = SwipeLeftActionType.CAMERA,
+    val appKey: String? = null
+)
 
 @Serializable
 enum class BuiltInWidgetType(val displayName: String) {
@@ -44,7 +146,8 @@ data class WidgetStackItem(
     val builtInType: BuiltInWidgetType? = null,
     val appWidgetId: Int? = null,
     val label: String = "",
-    val heightDp: Int = 148
+    val heightDp: Int = 148,
+    val columnSpan: Int = 2
 )
 
 @Immutable
@@ -52,15 +155,16 @@ data class AppEntry(
     val packageName: String,
     val activityName: String,
     val rawLabel: String,
-    val customLabel: String? = null
+    val customLabel: String? = null,
+    val customIconPath: String? = null
 ) {
     val key: String = "$packageName/$activityName"
     val displayName: String = customLabel?.takeIf { it.isNotBlank() } ?: rawLabel
+    val isCustomized: Boolean = !customLabel.isNullOrBlank() || !customIconPath.isNullOrBlank()
     val sectionLetter: Char = run {
         val first = displayName.trim().firstOrNull()?.uppercaseChar() ?: '#'
         if (first in 'A'..'Z') first else '#'
     }
-    // Precomputed off the UI thread for instant zero-allocation fuzzy search.
     val normalizedDisplay: String = displayName.lowercase()
     val normalizedRaw: String = rawLabel.lowercase()
     val displayWords: List<String> = normalizedDisplay.split(' ', '-', '_', '.')
@@ -87,41 +191,17 @@ data class AppShortcutItem(
     val key: String get() = "$packageName::$id"
 }
 
-@Stable
-data class NotificationPreview(
-    val notificationKey: String,
-    val packageName: String,
-    val title: String,
-    val text: String,
-    val count: Int,
-    val timestamp: Long,
-    val isClearable: Boolean,
-    val contentIntent: PendingIntent? = null
-) {
-    val singleLine: String
-        get() = when {
-            title.isNotBlank() && text.isNotBlank() -> "$title: $text"
-            text.isNotBlank() -> text
-            else -> title
-        }.replace('\n', ' ').trim()
-}
-
-@Stable
-data class MediaPlaybackState(
-    val isPlaying: Boolean = false,
-    val packageName: String = "",
-    val appLabel: String = "",
-    val title: String = "",
-    val artist: String = "",
-    val albumArt: ImageBitmap? = null
+@Immutable
+data class NextAlarmInfo(
+    val timeText: String,
+    val triggerTimeMillis: Long
 )
 
 @Immutable
-data class HeaderEventInfo(
-    val label: String,
-    val subtitle: String,
-    val isCalendarEvent: Boolean = false,
-    val startTimeMillis: Long = 0L
+data class ScreenTimeState(
+    val hasPermission: Boolean = false,
+    val totalMillis: Long = 0L,
+    val formattedText: String = "0m"
 )
 
 @Immutable
@@ -152,26 +232,33 @@ data class SearchResults(
 data class LauncherSettings(
     val themeMode: LauncherThemeMode = LauncherThemeMode.PURE_BLACK,
     val iconStyle: IconStyle = IconStyle.ROUNDED_ICON,
+    val iconShape: IconShapeStyle = IconShapeStyle.ROUNDED_SQUARE,
+    val iconSizeDp: Int = 38,
+    val showFavoriteIcons: Boolean = true,
     val selectedIconPackPackage: String? = null,
+    /** Maps app key (package/activity) or packageName to a custom icon file path inside filesDir/icons/. */
+    val customIconPaths: Map<String, String> = emptyMap(),
+    /** Maps app key to an explicit drawable name chosen from an icon pack. */
+    val customIconPackDrawables: Map<String, String> = emptyMap(),
     val fontScale: Float = 1.0f,
     val listSpacingDp: Int = 8,
-    val topWidgetPaddingDp: Int = 16,
+    val topWidgetPaddingDp: Int = 20,
     val leftHandedMode: Boolean = false,
-    val showBattery: Boolean = true,
-    val showNextEvent: Boolean = true,
-    val showMediaWidget: Boolean = true,
-    val showNotifications: Boolean = true,
-    val showWallpaperBehindHome: Boolean = false,
     val hapticsEnabled: Boolean = true,
-    val use24HourClock: Boolean = false,
-    val doubleTapToLock: Boolean = true,
-    val swipeDownForShade: Boolean = true,
     val swipeUpForSearch: Boolean = true,
-    val useDeviceAdminLockFallback: Boolean = false,
+    val autoLaunchSingleMatch: Boolean = true,
+    val swipeLeftAction: SwipeLeftAction = SwipeLeftAction(),
+    val header: HeaderCustomization = HeaderCustomization(),
+    val widgetsPanel: WidgetsPanelSettings = WidgetsPanelSettings(),
+    // Custom wallpaper settings (inside Pranav Launcher only)
+    val useCustomWallpaper: Boolean = false,
+    val customWallpaperVersion: Long = 0L,
+    val showWallpaperBehindHome: Boolean = false,
+    val wallpaperDimAlpha: Float = 0.35f,
+    val wallpaperBlurDp: Float = 0f,
     val favorites: List<String> = emptyList(),
     val hiddenApps: Set<String> = emptySet(),
     val customNames: Map<String, String> = emptyMap(),
-    /** Maps an anchor app key (package/activity) to the ordered list of grouped app keys inside its pop-up folder. */
     val popupFolders: Map<String, List<String>> = emptyMap(),
     val widgetItems: List<WidgetStackItem> = defaultWidgetStack(),
     val quickNote: String = "Tap to jot a quick note…",
@@ -185,27 +272,30 @@ fun defaultWidgetStack(): List<WidgetStackItem> = listOf(
         kind = WidgetItemKind.BUILT_IN,
         builtInType = BuiltInWidgetType.CLOCK_DATE,
         label = BuiltInWidgetType.CLOCK_DATE.displayName,
-        heightDp = 128
+        heightDp = 128,
+        columnSpan = 2
     ),
     WidgetStackItem(
         id = "builtin_quick_note",
         kind = WidgetItemKind.BUILT_IN,
         builtInType = BuiltInWidgetType.QUICK_NOTE,
         label = BuiltInWidgetType.QUICK_NOTE.displayName,
-        heightDp = 136
+        heightDp = 136,
+        columnSpan = 1
     ),
     WidgetStackItem(
         id = "builtin_tap_counter",
         kind = WidgetItemKind.BUILT_IN,
         builtInType = BuiltInWidgetType.TAP_COUNTER,
         label = BuiltInWidgetType.TAP_COUNTER.displayName,
-        heightDp = 128
+        heightDp = 128,
+        columnSpan = 1
     )
 )
 
 @Serializable
 data class LauncherBackup(
-    val schemaVersion: Int = 2,
+    val schemaVersion: Int = 3,
     val exportedAtMillis: Long = System.currentTimeMillis(),
     val settings: LauncherSettings
 )

@@ -41,7 +41,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,21 +60,23 @@ import androidx.compose.ui.unit.sp
 import com.pranav.launcher.data.AppEntry
 import com.pranav.launcher.data.AppRepository
 import com.pranav.launcher.data.AppShortcutItem
+import com.pranav.launcher.data.IconShapeStyle
 import com.pranav.launcher.data.IconStyle
-import com.pranav.launcher.data.NotificationPreview
 import com.pranav.launcher.data.SearchResults
 import com.pranav.launcher.service.DeviceSystemHelper
 import com.pranav.launcher.ui.components.AppIconView
 import com.pranav.launcher.ui.theme.LocalLauncherPalette
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SearchOverlay(
     query: String,
     results: SearchResults,
-    notifications: Map<String, NotificationPreview>,
+    autoLaunchSingleMatch: Boolean,
     iconStyle: IconStyle,
+    iconShape: IconShapeStyle,
     iconPackPackage: String?,
+    customPackDrawables: Map<String, String>,
+    cacheVersion: Int,
     fontScale: Float,
     appRepository: AppRepository,
     onQueryChange: (String) -> Unit,
@@ -84,11 +89,26 @@ fun SearchOverlay(
     val palette = LocalLauncherPalette.current
     val context = LocalContext.current
     val focusRequester = remember { FocusRequester() }
+    var autoLaunchedKey by remember { mutableStateOf<String?>(null) }
 
     BackHandler(onBack = onDismiss)
 
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
+    }
+
+    // Auto-launch the last matching app immediately when exactly 1 app matches (if enabled).
+    LaunchedEffect(query, results, autoLaunchSingleMatch) {
+        if (!autoLaunchSingleMatch || query.isBlank() || results.calcResult != null) return@LaunchedEffect
+        val matchedApps = results.apps + results.hiddenApps
+        if (matchedApps.size == 1 && results.query == query.trim()) {
+            val soleMatch = matchedApps.first()
+            if (autoLaunchedKey != soleMatch.key) {
+                autoLaunchedKey = soleMatch.key
+                onDismiss()
+                onLaunchApp(soleMatch)
+            }
+        }
     }
 
     Column(
@@ -102,7 +122,6 @@ fun SearchOverlay(
     ) {
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Search input bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -131,7 +150,10 @@ fun SearchOverlay(
                 }
                 BasicTextField(
                     value = query,
-                    onValueChange = onQueryChange,
+                    onValueChange = {
+                        autoLaunchedKey = null
+                        onQueryChange(it)
+                    },
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.textPrimary),
                     cursorBrush = SolidColor(palette.accent),
@@ -170,7 +192,12 @@ fun SearchOverlay(
                 modifier = Modifier
                     .clip(CircleShape)
                     .clickable {
-                        if (query.isNotEmpty()) onQueryChange("") else onDismiss()
+                        if (query.isNotEmpty()) {
+                            autoLaunchedKey = null
+                            onQueryChange("")
+                        } else {
+                            onDismiss()
+                        }
                     }
                     .padding(4.dp)
             ) {
@@ -183,7 +210,6 @@ fun SearchOverlay(
             }
         }
 
-        // Live inline calculator result card
         val calcResult = results.calcResult
         if (calcResult != null) {
             Spacer(modifier = Modifier.height(12.dp))
@@ -239,7 +265,6 @@ fun SearchOverlay(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            // Matching Pop-up Folders
             if (results.folders.isNotEmpty() && query.isNotBlank()) {
                 item(key = "sec_folders", contentType = "section") {
                     SearchSectionLabel("POP-UP FOLDERS")
@@ -269,7 +294,6 @@ fun SearchOverlay(
                 }
             }
 
-            // Matching App Shortcuts
             if (results.shortcuts.isNotEmpty()) {
                 item(key = "sec_shortcuts", contentType = "section") {
                     SearchSectionLabel("SHORTCUTS")
@@ -311,7 +335,6 @@ fun SearchOverlay(
                 }
             }
 
-            // Matching Apps
             if (results.apps.isNotEmpty()) {
                 if (query.isNotBlank() && (results.folders.isNotEmpty() || results.shortcuts.isNotEmpty())) {
                     item(key = "sec_apps", contentType = "section") {
@@ -323,9 +346,11 @@ fun SearchOverlay(
                         entry = app,
                         appRepository = appRepository,
                         iconStyle = iconStyle,
+                        iconShape = iconShape,
                         iconPackPackage = iconPackPackage,
+                        customPackDrawable = customPackDrawables[app.key],
+                        cacheVersion = cacheVersion,
                         fontScale = fontScale,
-                        notification = notifications[app.packageName],
                         isHidden = false,
                         onClick = {
                             onDismiss()
@@ -336,7 +361,6 @@ fun SearchOverlay(
                 }
             }
 
-            // Matching Hidden Apps (still accessible via search!)
             if (results.hiddenApps.isNotEmpty()) {
                 item(key = "sec_hidden", contentType = "section") {
                     SearchSectionLabel("HIDDEN APPS")
@@ -346,9 +370,11 @@ fun SearchOverlay(
                         entry = app,
                         appRepository = appRepository,
                         iconStyle = iconStyle,
+                        iconShape = iconShape,
                         iconPackPackage = iconPackPackage,
+                        customPackDrawable = customPackDrawables[app.key],
+                        cacheVersion = cacheVersion,
                         fontScale = fontScale,
-                        notification = null,
                         isHidden = true,
                         onClick = {
                             onDismiss()
@@ -359,7 +385,6 @@ fun SearchOverlay(
                 }
             }
 
-            // One-tap browser web search fallback (zero INTERNET permission inside launcher!)
             if (query.isNotBlank() && calcResult == null) {
                 item(key = "web_search_fallback", contentType = "web") {
                     Spacer(modifier = Modifier.height(10.dp))
@@ -421,9 +446,11 @@ private fun SearchAppRow(
     entry: AppEntry,
     appRepository: AppRepository,
     iconStyle: IconStyle,
+    iconShape: IconShapeStyle,
     iconPackPackage: String?,
+    customPackDrawable: String?,
+    cacheVersion: Int,
     fontScale: Float,
-    notification: NotificationPreview?,
     isHidden: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit
@@ -441,41 +468,33 @@ private fun SearchAppRow(
             entry = entry,
             appRepository = appRepository,
             iconStyle = iconStyle,
+            iconShape = iconShape,
             iconPackPackage = iconPackPackage,
-            size = 36.dp,
-            hasNotification = notification != null
+            customPackDrawable = customPackDrawable,
+            cacheVersion = cacheVersion,
+            size = 36.dp
         )
-        if (iconStyle != IconStyle.TEXT_ONLY || notification != null) {
+        if (iconStyle != IconStyle.TEXT_ONLY) {
             Spacer(modifier = Modifier.width(14.dp))
         }
-        Column(modifier = Modifier.weight(1f)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = entry.displayName,
-                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = (17f * fontScale).sp),
-                    color = palette.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (isHidden) {
-                    Icon(
-                        imageVector = Icons.Rounded.VisibilityOff,
-                        contentDescription = "Hidden app",
-                        tint = palette.textMuted,
-                        modifier = Modifier.size(13.dp)
-                    )
-                }
-            }
-            if (notification != null) {
-                Text(
-                    text = notification.singleLine,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.accent,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = entry.displayName,
+                style = MaterialTheme.typography.bodyLarge.copy(fontSize = (17f * fontScale).sp),
+                color = palette.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (isHidden) {
+                Icon(
+                    imageVector = Icons.Rounded.VisibilityOff,
+                    contentDescription = "Hidden app",
+                    tint = palette.textMuted,
+                    modifier = Modifier.size(13.dp)
                 )
             }
         }

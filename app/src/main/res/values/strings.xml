@@ -1,9 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Pranav Launcher</string>
-    <string name="notification_listener_label">Pranav Launcher Inline Notifications &amp; Media</string>
-    <string name="accessibility_service_label">Pranav Launcher Screen Lock</string>
-    <string name="accessibility_service_description">Used only to lock the screen on double-tap and optionally expand the notification shade on swipe-down. No screen content is read, stored, or transmitted.</string>
-    <string name="device_admin_label">Pranav Launcher Screen Lock (Fallback)</string>
-    <string name="device_admin_description">Optional fallback to lock the screen on double-tap when the Accessibility Service is not enabled.</string>
 </resources>

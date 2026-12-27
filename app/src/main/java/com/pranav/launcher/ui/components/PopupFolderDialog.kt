@@ -28,7 +28,6 @@ import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
@@ -61,8 +60,8 @@ import androidx.compose.ui.unit.dp
 import com.pranav.launcher.data.AppEntry
 import com.pranav.launcher.data.AppRepository
 import com.pranav.launcher.data.AppShortcutItem
+import com.pranav.launcher.data.IconShapeStyle
 import com.pranav.launcher.data.IconStyle
-import com.pranav.launcher.data.NotificationPreview
 import com.pranav.launcher.data.ShortcutRepository
 import com.pranav.launcher.ui.theme.LocalLauncherPalette
 
@@ -73,17 +72,16 @@ fun PopupFolderSheet(
     folderApps: List<AppEntry>,
     allVisibleApps: List<AppEntry>,
     isFavorite: Boolean,
-    notification: NotificationPreview?,
-    notificationsByPkg: Map<String, NotificationPreview>,
     iconStyle: IconStyle,
+    iconShape: IconShapeStyle,
     iconPackPackage: String?,
+    customPackDrawables: Map<String, String>,
+    cacheVersion: Int,
     appRepository: AppRepository,
     shortcutRepository: ShortcutRepository,
     onDismiss: () -> Unit,
     onLaunchApp: (AppEntry) -> Unit,
     onLaunchShortcut: (AppShortcutItem) -> Unit,
-    onOpenNotification: (NotificationPreview, AppEntry) -> Unit,
-    onDismissNotification: (String) -> Unit,
     onToggleFavorite: () -> Unit,
     onRenameApp: (String) -> Unit,
     onHideApp: () -> Unit,
@@ -117,7 +115,6 @@ fun PopupFolderSheet(
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp)
         ) {
-            // Anchor app header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -133,9 +130,11 @@ fun PopupFolderSheet(
                     entry = anchorApp,
                     appRepository = appRepository,
                     iconStyle = iconStyle,
+                    iconShape = iconShape,
                     iconPackPackage = iconPackPackage,
+                    customPackDrawable = customPackDrawables[anchorApp.key],
+                    cacheVersion = cacheVersion,
                     size = 46.dp,
-                    hasNotification = notification != null,
                     forceShowIcon = true
                 )
                 Spacer(modifier = Modifier.width(14.dp))
@@ -168,56 +167,6 @@ fun PopupFolderSheet(
                 )
             }
 
-            // Inline notification with tap-to-open & dismiss
-            if (notification != null) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(palette.surfaceElevated)
-                        .border(1.dp, palette.accent.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
-                        .clickable {
-                            onDismiss()
-                            onOpenNotification(notification, anchorApp)
-                        }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Notifications,
-                        contentDescription = null,
-                        tint = palette.accent,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = notification.singleLine,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.textPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (notification.isClearable) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable { onDismissNotification(notification.notificationKey) }
-                                .padding(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Dismiss notification",
-                                tint = palette.textMuted,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // App Shortcuts from LauncherApps.getShortcuts()
             if (shortcuts.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(14.dp))
                 Text(
@@ -287,7 +236,6 @@ fun PopupFolderSheet(
             HorizontalDivider(color = palette.hairline)
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Pop-up Folder grouped apps section
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -346,7 +294,7 @@ fun PopupFolderSheet(
                         .padding(14.dp)
                 ) {
                     Text(
-                        text = "Group related apps here for quick swipe-right access",
+                        text = "Group related apps here for quick access",
                         style = MaterialTheme.typography.bodyMedium,
                         color = palette.textMuted
                     )
@@ -360,7 +308,6 @@ fun PopupFolderSheet(
                         .border(1.dp, palette.hairline, RoundedCornerShape(16.dp))
                 ) {
                     folderApps.forEachIndexed { index, app ->
-                        val appNotif = notificationsByPkg[app.packageName]
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -379,30 +326,22 @@ fun PopupFolderSheet(
                                 entry = app,
                                 appRepository = appRepository,
                                 iconStyle = iconStyle,
+                                iconShape = iconShape,
                                 iconPackPackage = iconPackPackage,
+                                customPackDrawable = customPackDrawables[app.key],
+                                cacheVersion = cacheVersion,
                                 size = 34.dp,
-                                hasNotification = appNotif != null,
                                 forceShowIcon = true
                             )
                             Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = app.displayName,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = palette.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (appNotif != null) {
-                                    Text(
-                                        text = appNotif.singleLine,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = palette.accent,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
+                            Text(
+                                text = app.displayName,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = palette.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
                             if (editingFolderMembers) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
@@ -436,7 +375,7 @@ fun PopupFolderSheet(
             ) {
                 ShortcutTile(
                     icon = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                    label = if (isFavorite) "Unfavorite" else "Favorite",
+                    label = if (isFavorite) "Unpin" else "Favorite",
                     onClick = {
                         onToggleFavorite()
                         onDismiss()
@@ -520,25 +459,17 @@ fun PopupFolderSheet(
                         onRenameApp(nameDraft)
                         showRenameDialog = false
                     }
-                ) {
-                    Text("Save")
-                }
+                ) { Text("Save") }
             },
             dismissButton = {
                 Row {
                     if (anchorApp.customLabel != null) {
-                        TextButton(
-                            onClick = {
-                                onRenameApp("")
-                                showRenameDialog = false
-                            }
-                        ) {
-                            Text("Reset")
-                        }
+                        TextButton(onClick = {
+                            onRenameApp("")
+                            showRenameDialog = false
+                        }) { Text("Reset") }
                     }
-                    TextButton(onClick = { showRenameDialog = false }) {
-                        Text("Cancel")
-                    }
+                    TextButton(onClick = { showRenameDialog = false }) { Text("Cancel") }
                 }
             }
         )
@@ -586,15 +517,15 @@ fun PopupFolderSheet(
                                     .padding(vertical = 6.dp, horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Checkbox(
-                                    checked = selected,
-                                    onCheckedChange = { onToggleFolderMember(app.key) }
-                                )
+                                Checkbox(checked = selected, onCheckedChange = { onToggleFolderMember(app.key) })
                                 AppIconView(
                                     entry = app,
                                     appRepository = appRepository,
                                     iconStyle = IconStyle.ROUNDED_ICON,
+                                    iconShape = iconShape,
                                     iconPackPackage = iconPackPackage,
+                                    customPackDrawable = customPackDrawables[app.key],
+                                    cacheVersion = cacheVersion,
                                     size = 30.dp
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
@@ -619,9 +550,7 @@ fun PopupFolderSheet(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showFolderPicker = false }) {
-                    Text("Done")
-                }
+                TextButton(onClick = { showFolderPicker = false }) { Text("Done") }
             }
         )
     }
@@ -648,18 +577,7 @@ private fun ShortcutTile(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = tint,
-            modifier = Modifier.size(20.dp)
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = tint,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Icon(imageVector = icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
+        Text(text = label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

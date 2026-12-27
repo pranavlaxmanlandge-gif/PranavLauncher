@@ -12,7 +12,7 @@
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
 
-    <!-- Needed for swipe-down to expand notification shade -->
+    <!-- Needed for swipe-left/down action to expand notification shade -->
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
 
     <!-- Needed to invoke system uninstall dialog from app shortcuts -->
@@ -21,8 +21,13 @@
     <!-- Crisp subtle haptic ticks while dragging the A-Z wave scroller and snapping items -->
     <uses-permission android:name="android.permission.VIBRATE" />
 
-    <!-- Optional: read next upcoming calendar event locally for the top header (never forced) -->
-    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <!-- Needed to set system wallpaper from Settings -> Wallpaper -->
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
+
+    <!-- Needed to display today's total screen time in the customizable Home Header -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
 
     <queries>
         <intent>
@@ -86,46 +91,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-
-        <!-- Optional on-device Notification Listener for inline 1-line previews & media controls -->
-        <service
-            android:name=".service.PranavNotificationListenerService"
-            android:exported="true"
-            android:label="@string/notification_listener_label"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-        </service>
-
-        <!-- Optional Accessibility Service for double-tap to lock screen & shade fallback -->
-        <service
-            android:name=".service.PranavAccessibilityService"
-            android:exported="true"
-            android:label="@string/accessibility_service_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/accessibility_service_config" />
-        </service>
-
-        <!-- Optional Device Admin fallback strictly for double-tap force-lock -->
-        <receiver
-            android:name=".service.PranavDeviceAdminReceiver"
-            android:description="@string/device_admin_description"
-            android:exported="true"
-            android:label="@string/device_admin_label"
-            android:permission="android.permission.BIND_DEVICE_ADMIN">
-            <meta-data
-                android:name="android.app.device_admin"
-                android:resource="@xml/device_admin_policies" />
-            <intent-filter>
-                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
-            </intent-filter>
-        </receiver>
 
     </application>
 
