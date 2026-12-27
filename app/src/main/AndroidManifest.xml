@@ -12,9 +12,6 @@
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
 
-    <!-- Needed for swipe-left/down action to expand notification shade -->
-    <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
-
     <!-- Needed to invoke system uninstall dialog from app shortcuts -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
 
@@ -29,6 +26,9 @@
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
 
+    <!-- Signature-protected read-only access to Pocket Ledger's summary ContentProvider -->
+    <uses-permission android:name="com.pranav.pocketledger.permission.READ_LEDGER_SUMMARY" />
+
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -37,6 +37,11 @@
         <intent>
             <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
         </intent>
+        <!-- Pocket Ledger package visibility -->
+        <package android:name="com.pranav.pocketledger" />
+        <package android:name="com.pocketledger.app" />
+        <package android:name="com.pocketledger" />
+        <package android:name="com.pranav.ledger" />
         <!-- Icon pack discovery intents -->
         <intent>
             <action android:name="org.adw.launcher.THEMES" />

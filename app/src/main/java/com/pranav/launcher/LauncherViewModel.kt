@@ -23,12 +23,13 @@ import com.pranav.launcher.data.LauncherSettings
 import com.pranav.launcher.data.LauncherThemeMode
 import com.pranav.launcher.data.MAX_FAVORITES
 import com.pranav.launcher.data.NextAlarmInfo
+import com.pranav.launcher.data.PocketLedgerRepository
+import com.pranav.launcher.data.PocketLedgerUiState
 import com.pranav.launcher.data.PreferencesRepository
 import com.pranav.launcher.data.ScreenTimeHelper
 import com.pranav.launcher.data.ScreenTimeState
 import com.pranav.launcher.data.SearchResults
 import com.pranav.launcher.data.ShortcutRepository
-import com.pranav.launcher.data.SwipeLeftAction
 import com.pranav.launcher.data.WallpaperStorageHelper
 import com.pranav.launcher.data.WidgetItemKind
 import com.pranav.launcher.data.WidgetStackItem
@@ -81,11 +82,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val _searchQuery = MutableStateFlow("")
     private val _customWallpaperBitmap = MutableStateFlow<ImageBitmap?>(null)
     private val _iconCacheVersion = MutableStateFlow(0)
+    private val _pocketLedgerState = MutableStateFlow(PocketLedgerUiState())
 
     val installedIconPacks: StateFlow<List<IconPackInfo>> = _installedIconPacks.asStateFlow()
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
     val customWallpaperBitmap: StateFlow<ImageBitmap?> = _customWallpaperBitmap.asStateFlow()
     val iconCacheVersion: StateFlow<Int> = _iconCacheVersion.asStateFlow()
+    val pocketLedgerState: StateFlow<PocketLedgerUiState> = _pocketLedgerState.asStateFlow()
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages = _messages.asSharedFlow()
@@ -234,6 +237,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         refreshIconPacks()
         refreshHeaderTelemetry()
         reloadCustomWallpaper()
+        refreshPocketLedger()
     }
 
     fun updateSearchQuery(query: String) {
@@ -498,13 +502,19 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 _messages.tryEmit("${type.displayName} is already in the panel")
                 s
             } else {
+                val nextY = (s.widgetItems.maxOfOrNull { it.yDp + it.heightDp } ?: -12f) + 12f
+                val nextZ = (s.widgetItems.maxOfOrNull { it.zIndex } ?: -1f) + 1f
                 val item = WidgetStackItem(
                     id = "builtin_${type.name.lowercase()}_${UUID.randomUUID().toString().take(6)}",
                     kind = WidgetItemKind.BUILT_IN,
                     builtInType = type,
                     label = type.displayName,
                     heightDp = if (type == BuiltInWidgetType.QUICK_NOTE) 136 else 128,
-                    columnSpan = if (type == BuiltInWidgetType.CLOCK_DATE) s.widgetsPanel.gridColumns else 1
+                    columnSpan = if (type == BuiltInWidgetType.CLOCK_DATE) s.widgetsPanel.gridColumns else 1,
+                    xDp = 0f,
+                    yDp = nextY.coerceAtLeast(0f),
+                    widthDp = 320,
+                    zIndex = nextZ
                 )
                 _messages.tryEmit("Added ${type.displayName}")
                 s.copy(widgetItems = s.widgetItems + item)
@@ -512,17 +522,29 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun addAppWidget(appWidgetId: Int, label: String, suggestedHeightDp: Int, suggestedSpan: Int = 2) =
+    fun addAppWidget(
+        appWidgetId: Int,
+        label: String,
+        suggestedHeightDp: Int,
+        suggestedSpan: Int = 2,
+        suggestedWidthDp: Int = 320
+    ) =
         viewModelScope.launch {
             prefsRepo.update { s ->
                 if (s.widgetItems.any { it.appWidgetId == appWidgetId }) return@update s
+                val nextY = (s.widgetItems.maxOfOrNull { it.yDp + it.heightDp } ?: -12f) + 12f
+                val nextZ = (s.widgetItems.maxOfOrNull { it.zIndex } ?: -1f) + 1f
                 val item = WidgetStackItem(
                     id = "appwidget_$appWidgetId",
                     kind = WidgetItemKind.APP_WIDGET,
                     appWidgetId = appWidgetId,
                     label = label.ifBlank { "Widget" },
                     heightDp = suggestedHeightDp.coerceIn(80, 440),
-                    columnSpan = suggestedSpan.coerceIn(1, s.widgetsPanel.gridColumns)
+                    columnSpan = suggestedSpan.coerceIn(1, s.widgetsPanel.gridColumns),
+                    xDp = 0f,
+                    yDp = nextY.coerceAtLeast(0f),
+                    widthDp = suggestedWidthDp.coerceIn(120, 420),
+                    zIndex = nextZ
                 )
                 _messages.tryEmit("Added widget: ${item.label}")
                 s.copy(widgetItems = s.widgetItems + item)
@@ -552,6 +574,34 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val clamped = span.coerceIn(1, maxSpan)
             s.copy(widgetItems = s.widgetItems.map { if (it.id == itemId) it.copy(columnSpan = clamped) else it })
         }
+    }
+
+    fun updateWidgetItem(itemId: String, transform: (WidgetStackItem) -> WidgetStackItem) = viewModelScope.launch {
+        prefsRepo.update { s ->
+            s.copy(widgetItems = s.widgetItems.map { if (it.id == itemId) transform(it) else it })
+        }
+    }
+
+    fun bringWidgetForward(itemId: String) = viewModelScope.launch {
+        prefsRepo.update { s ->
+            val maxZ = s.widgetItems.maxOfOrNull { it.zIndex } ?: 0f
+            s.copy(widgetItems = s.widgetItems.map {
+                if (it.id == itemId) it.copy(zIndex = maxZ + 1f) else it
+            })
+        }
+    }
+
+    fun sendWidgetBackward(itemId: String) = viewModelScope.launch {
+        prefsRepo.update { s ->
+            val minZ = s.widgetItems.minOfOrNull { it.zIndex } ?: 0f
+            s.copy(widgetItems = s.widgetItems.map {
+                if (it.id == itemId) it.copy(zIndex = minZ - 1f) else it
+            })
+        }
+    }
+
+    fun refreshPocketLedger() = viewModelScope.launch {
+        _pocketLedgerState.value = PocketLedgerRepository.loadSummary(app)
     }
 
     fun pruneDeadWidgets(
@@ -707,10 +757,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun setAutoLaunchSingleMatch(enabled: Boolean) = viewModelScope.launch {
         prefsRepo.update { it.copy(autoLaunchSingleMatch = enabled) }
-    }
-
-    fun setSwipeLeftAction(action: SwipeLeftAction) = viewModelScope.launch {
-        prefsRepo.update { it.copy(swipeLeftAction = action) }
     }
 
     // --- Backup & Restore ---

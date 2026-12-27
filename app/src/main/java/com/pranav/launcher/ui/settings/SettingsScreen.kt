@@ -13,14 +13,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -29,23 +27,18 @@ import androidx.compose.material.icons.rounded.AppShortcut
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.SwipeLeft
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Widgets
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -58,21 +51,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.pranav.launcher.LauncherUiState
 import com.pranav.launcher.data.AppRepository
-import com.pranav.launcher.data.IconStyle
 import com.pranav.launcher.data.LauncherThemeMode
 import com.pranav.launcher.data.ScreenTimeHelper
-import com.pranav.launcher.data.SwipeLeftAction
-import com.pranav.launcher.data.SwipeLeftActionType
 import com.pranav.launcher.data.WallpaperContrastState
 import com.pranav.launcher.service.DeviceSystemHelper
-import com.pranav.launcher.ui.components.AppIconView
 import com.pranav.launcher.ui.components.SetupChecklistCard
 import com.pranav.launcher.ui.theme.LocalLauncherPalette
 import com.pranav.launcher.ui.theme.paletteFor
@@ -82,7 +70,6 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     uiState: LauncherUiState,
     wallpaperContrast: WallpaperContrastState,
-    cacheVersion: Int,
     appRepository: AppRepository,
     onBack: () -> Unit,
     onOpenHeaderSettings: () -> Unit,
@@ -97,7 +84,6 @@ fun SettingsScreen(
     onHapticsChange: (Boolean) -> Unit,
     onSwipeUpSearchChange: (Boolean) -> Unit,
     onAutoLaunchSingleMatchChange: (Boolean) -> Unit,
-    onSwipeLeftActionChange: (SwipeLeftAction) -> Unit,
     onUnhideApp: (String) -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit
@@ -109,8 +95,6 @@ fun SettingsScreen(
     BackHandler(onBack = onBack)
 
     var showHiddenDialog by remember { mutableStateOf(false) }
-    var showSwipeLeftDialog by remember { mutableStateOf(false) }
-    var showSwipeLeftAppPicker by remember { mutableStateOf(false) }
 
     var isDefaultHome by remember { mutableStateOf(DeviceSystemHelper.isDefaultHomeApp(context)) }
     var hasUsageAccess by remember { mutableStateOf(ScreenTimeHelper.hasUsageAccessPermission(context)) }
@@ -125,15 +109,6 @@ fun SettingsScreen(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    val swipeLeftSummary = remember(settings.swipeLeftAction, uiState.appsByKey) {
-        if (settings.swipeLeftAction.type == SwipeLeftActionType.APP) {
-            val appName = settings.swipeLeftAction.appKey?.let { uiState.appsByKey[it]?.displayName }
-            appName ?: "Choose app"
-        } else {
-            settings.swipeLeftAction.type.displayName
-        }
     }
 
     Column(
@@ -164,7 +139,7 @@ fun SettingsScreen(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            // 1. Setup & Smoothness (Default Home, Usage Access, Battery/Autostart)
+            // 1. Setup & Smoothness
             item {
                 SetupChecklistCard(
                     isDefaultHome = isDefaultHome,
@@ -175,7 +150,7 @@ fun SettingsScreen(
                 )
             }
 
-            // 2. Dedicated Customization Sections
+            // 2. Personalize
             item {
                 SettingsSection(title = "PERSONALIZE") {
                     ActionSettingRow(
@@ -250,9 +225,9 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. Search & Gestures
+            // 4. Search (Swipe-Left customization completely removed — locked to Pocket Ledger Dashboard)
             item {
-                SettingsSection(title = "SEARCH & GESTURES") {
+                SettingsSection(title = "SEARCH") {
                     SwitchSettingRow(
                         title = "Swipe up for search",
                         subtitle = "Swipe up anywhere on Home to open instant search",
@@ -265,13 +240,6 @@ fun SettingsScreen(
                         subtitle = "Open immediately when search narrows to 1 app",
                         checked = settings.autoLaunchSingleMatch,
                         onCheckedChange = onAutoLaunchSingleMatchChange
-                    )
-                    HorizontalDivider(color = palette.hairline, modifier = Modifier.padding(horizontal = 16.dp))
-                    ActionSettingRow(
-                        icon = Icons.Rounded.SwipeLeft,
-                        title = "Swipe Left Action",
-                        subtitle = "Current: $swipeLeftSummary",
-                        onClick = { showSwipeLeftDialog = true }
                     )
                 }
             }
@@ -359,7 +327,7 @@ fun SettingsScreen(
                     Column {
                         Text("100% Offline & Private", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = palette.textPrimary)
                         Text(
-                            "No INTERNET permission · No ads · No analytics · No notification/accessibility services.",
+                            "No INTERNET permission · No ads · No analytics · Signature-protected local Pocket Ledger read.",
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.textMuted
                         )
@@ -376,107 +344,6 @@ fun SettingsScreen(
             appRepository = appRepository,
             onUnhide = onUnhideApp,
             onDismiss = { showHiddenDialog = false }
-        )
-    }
-
-    if (showSwipeLeftDialog) {
-        AlertDialog(
-            onDismissRequest = { showSwipeLeftDialog = false },
-            title = { Text("Swipe Left Action") },
-            text = {
-                LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
-                    items(SwipeLeftActionType.entries) { type ->
-                        val selected = settings.swipeLeftAction.type == type
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    if (type == SwipeLeftActionType.APP) {
-                                        showSwipeLeftDialog = false
-                                        showSwipeLeftAppPicker = true
-                                    } else {
-                                        onSwipeLeftActionChange(SwipeLeftAction(type = type, appKey = null))
-                                        showSwipeLeftDialog = false
-                                    }
-                                }
-                                .padding(horizontal = 10.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = type.displayName,
-                                style = MaterialTheme.typography.bodyLarge.copy(
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                                ),
-                                color = if (selected) palette.accent else palette.textPrimary
-                            )
-                            if (selected) {
-                                Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(palette.accent))
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showSwipeLeftDialog = false }) { Text("Close") }
-            }
-        )
-    }
-
-    if (showSwipeLeftAppPicker) {
-        var q by remember { mutableStateOf("") }
-        val filtered = remember(uiState.allApps, q) {
-            if (q.isBlank()) uiState.allApps
-            else uiState.allApps.filter { it.normalizedDisplay.contains(q.lowercase()) }
-        }
-        AlertDialog(
-            onDismissRequest = { showSwipeLeftAppPicker = false },
-            title = { Text("Pick app for Swipe Left") },
-            text = {
-                Column {
-                    OutlinedTextField(
-                        value = q,
-                        onValueChange = { q = it },
-                        placeholder = { Text("Filter apps…") },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
-                        items(filtered, key = { it.key }) { app ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        onSwipeLeftActionChange(SwipeLeftAction(type = SwipeLeftActionType.APP, appKey = app.key))
-                                        showSwipeLeftAppPicker = false
-                                    }
-                                    .padding(horizontal = 6.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                AppIconView(
-                                    entry = app,
-                                    appRepository = appRepository,
-                                    iconStyle = IconStyle.ROUNDED_ICON,
-                                    iconShape = settings.iconShape,
-                                    iconPackPackage = settings.selectedIconPackPackage,
-                                    customPackDrawable = settings.customIconPackDrawables[app.key],
-                                    cacheVersion = cacheVersion,
-                                    size = 32.dp
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Text(app.displayName, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showSwipeLeftAppPicker = false }) { Text("Close") }
-            }
         )
     }
 }

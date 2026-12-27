@@ -91,38 +91,21 @@ data class HeaderCustomization(
 @Serializable
 enum class WidgetLayoutMode(val displayName: String) {
     VERTICAL_STACK("Vertical stack"),
-    MULTI_COLUMN_GRID("Grid")
+    MULTI_COLUMN_GRID("Grid"),
+    FREEFORM("Freeform")
 }
 
 @Immutable
 @Serializable
 data class WidgetsPanelSettings(
-    val layoutMode: WidgetLayoutMode = WidgetLayoutMode.VERTICAL_STACK,
+    val layoutMode: WidgetLayoutMode = WidgetLayoutMode.FREEFORM,
     val gridColumns: Int = 2,
-    val panelPaddingDp: Int = 16,
+    val panelPaddingDp: Int = 14,
     val widgetGapDp: Int = 12,
     val cornerRadiusDp: Int = 22,
-    val showCardBackground: Boolean = true
-)
-
-@Serializable
-enum class SwipeLeftActionType(val displayName: String) {
-    NONE("None"),
-    APP("Open App"),
-    CAMERA("Open Camera"),
-    DIALER("Open Phone / Dialer"),
-    FLASHLIGHT("Toggle Flashlight"),
-    CALCULATOR("Open Calculator"),
-    SEARCH("Open Search"),
-    NOTIFICATION_SHADE("Expand Notification Shade"),
-    SETTINGS("Open Launcher Settings")
-}
-
-@Immutable
-@Serializable
-data class SwipeLeftAction(
-    val type: SwipeLeftActionType = SwipeLeftActionType.CAMERA,
-    val appKey: String? = null
+    val showCardBackground: Boolean = true,
+    val snapToGrid: Boolean = true,
+    val snapGridSizeDp: Int = 16
 )
 
 @Serializable
@@ -147,7 +130,17 @@ data class WidgetStackItem(
     val appWidgetId: Int? = null,
     val label: String = "",
     val heightDp: Int = 148,
-    val columnSpan: Int = 2
+    val columnSpan: Int = 2,
+    // Freeform positioning, sizing, layering, styling & lock properties
+    val xDp: Float = 0f,
+    val yDp: Float = 0f,
+    val widthDp: Int = 320,
+    val zIndex: Float = 0f,
+    val cornerRadiusDp: Int? = null,
+    val paddingDp: Int = 4,
+    val showBackground: Boolean? = null,
+    val elevationDp: Int = 0,
+    val isLocked: Boolean = false
 )
 
 @Immutable
@@ -247,7 +240,6 @@ data class LauncherSettings(
     val hapticsEnabled: Boolean = true,
     val swipeUpForSearch: Boolean = true,
     val autoLaunchSingleMatch: Boolean = true,
-    val swipeLeftAction: SwipeLeftAction = SwipeLeftAction(),
     val header: HeaderCustomization = HeaderCustomization(),
     val widgetsPanel: WidgetsPanelSettings = WidgetsPanelSettings(),
     // Custom wallpaper settings (inside Pranav Launcher only)
@@ -273,7 +265,11 @@ fun defaultWidgetStack(): List<WidgetStackItem> = listOf(
         builtInType = BuiltInWidgetType.CLOCK_DATE,
         label = BuiltInWidgetType.CLOCK_DATE.displayName,
         heightDp = 128,
-        columnSpan = 2
+        columnSpan = 2,
+        xDp = 0f,
+        yDp = 0f,
+        widthDp = 340,
+        zIndex = 0f
     ),
     WidgetStackItem(
         id = "builtin_quick_note",
@@ -281,7 +277,11 @@ fun defaultWidgetStack(): List<WidgetStackItem> = listOf(
         builtInType = BuiltInWidgetType.QUICK_NOTE,
         label = BuiltInWidgetType.QUICK_NOTE.displayName,
         heightDp = 136,
-        columnSpan = 1
+        columnSpan = 1,
+        xDp = 0f,
+        yDp = 144f,
+        widthDp = 164,
+        zIndex = 1f
     ),
     WidgetStackItem(
         id = "builtin_tap_counter",
@@ -289,7 +289,11 @@ fun defaultWidgetStack(): List<WidgetStackItem> = listOf(
         builtInType = BuiltInWidgetType.TAP_COUNTER,
         label = BuiltInWidgetType.TAP_COUNTER.displayName,
         heightDp = 128,
-        columnSpan = 1
+        columnSpan = 1,
+        xDp = 176f,
+        yDp = 144f,
+        widthDp = 164,
+        zIndex = 2f
     )
 )
 

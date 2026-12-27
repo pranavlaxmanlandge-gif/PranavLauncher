@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -48,7 +49,8 @@ import com.pranav.launcher.ui.theme.LocalLauncherPalette
 /**
  * Safely hosts a real Android AppWidgetHostView using the Activity context,
  * updates AppWidget size options (API 31+ SizeF + legacy min/max dp bounds) on creation & resize,
- * respects corner radius and optional translucent card background, and isolates errors cleanly.
+ * respects corner radius, padding, shadow elevation, and optional translucent card background,
+ * and isolates errors cleanly.
  */
 @Composable
 fun AppWidgetHostContainer(
@@ -59,6 +61,8 @@ fun AppWidgetHostContainer(
     label: String,
     heightDp: Int,
     cornerRadiusDp: Int = 22,
+    paddingDp: Int = 4,
+    elevationDp: Int = 0,
     showCardBackground: Boolean = true,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier
@@ -91,6 +95,7 @@ fun AppWidgetHostContainer(
                     widthDp = measured
                 }
             }
+            .then(if (elevationDp > 0) Modifier.shadow(elevationDp.dp, shape, clip = false) else Modifier)
             .clip(shape)
             .then(cardModifier),
         contentAlignment = Alignment.Center
@@ -130,7 +135,7 @@ fun AppWidgetHostContainer(
             AndroidView(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(if (showCardBackground) 4.dp else 0.dp),
+                    .padding(paddingDp.coerceIn(0, 24).dp),
                 factory = { _ ->
                     val container = FrameLayout(activity).apply {
                         layoutParams = ViewGroup.LayoutParams(

@@ -44,20 +44,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pranav.launcher.data.AppEntry
 import com.pranav.launcher.data.BatteryState
-import com.pranav.launcher.data.SwipeLeftActionType
 import com.pranav.launcher.data.WallpaperContrastState
 import com.pranav.launcher.data.WidgetPickerEntry
 import com.pranav.launcher.service.DeviceSystemHelper
@@ -65,6 +58,7 @@ import com.pranav.launcher.service.PackageChangeReceiver
 import com.pranav.launcher.ui.components.PopupFolderSheet
 import com.pranav.launcher.ui.home.HomeScreen
 import com.pranav.launcher.ui.home.SearchOverlay
+import com.pranav.launcher.ui.ledger.PocketLedgerDashboard
 import com.pranav.launcher.ui.settings.CustomizeAppsScreen
 import com.pranav.launcher.ui.settings.HomeHeaderSettingsScreen
 import com.pranav.launcher.ui.settings.SettingsScreen
@@ -226,6 +220,7 @@ class MainActivity : ComponentActivity() {
             val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
             val customWallpaper by viewModel.customWallpaperBitmap.collectAsStateWithLifecycle()
             val cacheVersion by viewModel.iconCacheVersion.collectAsStateWithLifecycle()
+            val ledgerState by viewModel.pocketLedgerState.collectAsStateWithLifecycle()
             val wallpaperContrast by wallpaperContrastState
             val palette = paletteFor(uiState.settings.themeMode, wallpaperContrast)
 
@@ -265,75 +260,19 @@ class MainActivity : ComponentActivity() {
             var popupFolderAnchorKey by remember { mutableStateOf<String?>(null) }
             var showWidgetPicker by remember { mutableStateOf(false) }
             var isDraggingWave by remember { mutableStateOf(false) }
+            var isInteractingWithWidget by remember { mutableStateOf(false) }
 
-            val pagerState = rememberPagerState(initialPage = PAGE_HOME, pageCount = { 2 })
+            val pagerState = rememberPagerState(initialPage = PAGE_HOME, pageCount = { 3 })
             val pagerScope = rememberCoroutineScope()
-            val density = LocalDensity.current
-            val swipeLeftThresholdPx = with(density) { 68.dp.toPx() }
+
+            LaunchedEffect(pagerState.currentPage) {
+                if (pagerState.currentPage == PAGE_LEDGER) {
+                    viewModel.refreshPocketLedger()
+                }
+            }
 
             val now by currentTimeState
             val battery by batteryState
-
-            fun runSwipeLeftAction() {
-                val action = uiState.settings.swipeLeftAction
-                when (action.type) {
-                    SwipeLeftActionType.NONE -> Unit
-                    SwipeLeftActionType.CAMERA -> DeviceSystemHelper.openCamera(this@MainActivity)
-                    SwipeLeftActionType.DIALER -> DeviceSystemHelper.openDialer(this@MainActivity)
-                    SwipeLeftActionType.FLASHLIGHT -> DeviceSystemHelper.toggleFlashlight(this@MainActivity)
-                    SwipeLeftActionType.CALCULATOR -> DeviceSystemHelper.openCalculator(this@MainActivity)
-                    SwipeLeftActionType.SEARCH -> {
-                        viewModel.clearSearchQuery()
-                        currentRoute = LauncherRoute.SEARCH
-                    }
-                    SwipeLeftActionType.NOTIFICATION_SHADE -> DeviceSystemHelper.expandNotificationShade(this@MainActivity)
-                    SwipeLeftActionType.SETTINGS -> currentRoute = LauncherRoute.SETTINGS
-                    SwipeLeftActionType.APP -> {
-                        val app = action.appKey?.let { uiState.appsByKey[it] }
-                        if (app != null) viewModel.launchApp(app)
-                        else Toast.makeText(this@MainActivity, "Pick an app in Settings → Swipe Left Action", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-
-            // Captures unconsumed leftward overscroll on Page 1 (Home) so Swipe Left works smoothly
-            // with ZERO conflict against HorizontalPager swipe-right (Widgets) or A-Z wave scroller!
-            val pagerSwipeLeftConnection = remember(swipeLeftThresholdPx, uiState.settings.swipeLeftAction, isDraggingWave) {
-                object : NestedScrollConnection {
-                    var leftAccum = 0f
-                    var fired = false
-
-                    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                        if (source == NestedScrollSource.UserInput && available.x > 0f) {
-                            leftAccum = 0f
-                        }
-                        return Offset.Zero
-                    }
-
-                    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                        if (source == NestedScrollSource.UserInput &&
-                            !fired &&
-                            !isDraggingWave &&
-                            pagerState.currentPage == PAGE_HOME &&
-                            available.x < 0f
-                        ) {
-                            leftAccum += -available.x
-                            if (leftAccum >= swipeLeftThresholdPx) {
-                                fired = true
-                                leftAccum = 0f
-                                runSwipeLeftAction()
-                            }
-                        }
-                        return Offset.Zero
-                    }
-
-                    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                        leftAccum = 0f
-                        fired = false
-                        return Velocity.Zero
-                    }
-                }
-            }
 
             PranavLauncherTheme(
                 themeMode = uiState.settings.themeMode,
@@ -415,11 +354,9 @@ class MainActivity : ComponentActivity() {
                         when (route) {
                             LauncherRoute.MAIN -> HorizontalPager(
                                 state = pagerState,
-                                userScrollEnabled = !isDraggingWave,
+                                userScrollEnabled = !isDraggingWave && !isInteractingWithWidget,
                                 beyondViewportPageCount = 1,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .nestedScroll(pagerSwipeLeftConnection)
+                                modifier = Modifier.fillMaxSize()
                             ) { page ->
                                 when (page) {
                                     PAGE_WIDGETS -> WidgetsPanel(
@@ -437,6 +374,10 @@ class MainActivity : ComponentActivity() {
                                         appWidgetHost = appWidgetHost,
                                         appWidgetManager = appWidgetManager,
                                         onUpdatePanelSettings = { viewModel.updateWidgetsPanel(it) },
+                                        onUpdateWidgetItem = { id, transform -> viewModel.updateWidgetItem(id, transform) },
+                                        onBringForward = { id -> viewModel.bringWidgetForward(id) },
+                                        onSendBackward = { id -> viewModel.sendWidgetBackward(id) },
+                                        onWidgetInteractionChanged = { active -> isInteractingWithWidget = active },
                                         onOpenWidgetPicker = { showWidgetPicker = true },
                                         onReturnToHome = {
                                             pagerScope.launch {
@@ -457,6 +398,20 @@ class MainActivity : ComponentActivity() {
                                         onRemoveItem = { id ->
                                             viewModel.removeWidgetItem(id) { widgetId ->
                                                 runCatching { appWidgetHost.deleteAppWidgetId(widgetId) }
+                                            }
+                                        }
+                                    )
+
+                                    PAGE_LEDGER -> PocketLedgerDashboard(
+                                        ledgerState = ledgerState,
+                                        useTransparentRoot = useTransparentPager,
+                                        onRefresh = { viewModel.refreshPocketLedger() },
+                                        onReturnToHome = {
+                                            pagerScope.launch {
+                                                pagerState.animateScrollToPage(
+                                                    PAGE_HOME,
+                                                    animationSpec = spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)
+                                                )
                                             }
                                         }
                                     )
@@ -517,7 +472,6 @@ class MainActivity : ComponentActivity() {
                             LauncherRoute.SETTINGS -> SettingsScreen(
                                 uiState = uiState,
                                 wallpaperContrast = wallpaperContrast,
-                                cacheVersion = cacheVersion,
                                 appRepository = viewModel.appRepo,
                                 onBack = { currentRoute = LauncherRoute.MAIN },
                                 onOpenHeaderSettings = { currentRoute = LauncherRoute.SETTINGS_HEADER },
@@ -540,7 +494,6 @@ class MainActivity : ComponentActivity() {
                                 onHapticsChange = { viewModel.setHapticsEnabled(it) },
                                 onSwipeUpSearchChange = { viewModel.setSwipeUpForSearch(it) },
                                 onAutoLaunchSingleMatchChange = { viewModel.setAutoLaunchSingleMatch(it) },
-                                onSwipeLeftActionChange = { viewModel.setSwipeLeftAction(it) },
                                 onUnhideApp = { viewModel.setAppHidden(it, false) },
                                 onExportBackup = {
                                     val filename = "pranav-launcher-backup-${LocalDate.now()}.json"
@@ -675,6 +628,7 @@ class MainActivity : ComponentActivity() {
         batteryState.value = DeviceSystemHelper.getBatteryState(this)
         wallpaperContrastState.value = DeviceSystemHelper.getWallpaperContrast(this)
         viewModel.refreshHeaderTelemetry()
+        viewModel.refreshPocketLedger()
         pruneDeadWidgetsSafely()
     }
 
@@ -776,7 +730,8 @@ class MainActivity : ComponentActivity() {
             appWidgetId = widgetId,
             label = label,
             suggestedHeightDp = pendingWidgetHeightDp,
-            suggestedSpan = pendingWidgetSpan
+            suggestedSpan = pendingWidgetSpan,
+            suggestedWidthDp = pendingWidgetWidthDp
         )
         clearPendingWidgetRefs()
     }
@@ -817,6 +772,7 @@ class MainActivity : ComponentActivity() {
         private const val APPWIDGET_HOST_ID = 1024
         private const val PAGE_WIDGETS = 0
         private const val PAGE_HOME = 1
+        private const val PAGE_LEDGER = 2
         private const val REQUEST_CONFIGURE_WIDGET = 2001
         private const val REQUEST_RECONFIGURE_WIDGET = 2002
     }
